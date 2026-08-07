@@ -40,6 +40,40 @@ export function estimateIntercityMinutes(
   return Math.max(15, Math.round(travel + overhead));
 }
 
+/**
+ * 铁路专用时长估算 —— 仅在 12306 查不到可售车次时兜底。
+ *
+ * ★ 不要用 estimateIntercityMinutes 代替：它按 pickIntercityMode 选交通方式，
+ *   超过 1200km 会判成飞机并用 600km/h 计算，于是一段标着「高铁」的行程
+ *   拿到了航班时长；1200km 以内又按 200km/h 计算，同样不准。
+ *   实测偏差：上海→北京 +163 分钟、北京→广州 −94 分钟、上海→广州 −119 分钟。
+ *
+ * 下面的系数用真实车次标定（直线距离 ÷ 实际历时的等效速度）：
+ *   上海→北京 1067km/277min≈231km/h，北京→广州 1890km/480min≈236km/h，
+ *   北京→天津 111km/33min≈202km/h。取 230km/h + 20 分钟进出站。
+ */
+const RAIL_EFFECTIVE_KMH = { highspeed_rail: 230, train: 95 } as const;
+const RAIL_STATION_OVERHEAD_MIN = 20;
+
+/**
+ * 兜底时该按高铁还是普速算。
+ *
+ * ★ 阈值必须低。国内城际对基本都有高铁，短途尤其是：京津城际 111km 只要 33 分钟。
+ *   早先用 150km 划线，导致北京→天津 被判成普速（95km/h），估出 89 分钟。
+ *   50km 以下才当普速——那个距离通常也不会坐火车。
+ */
+export function pickRailMode(meters: number): keyof typeof RAIL_EFFECTIVE_KMH {
+  return meters >= 50_000 ? "highspeed_rail" : "train";
+}
+
+export function estimateRailMinutes(
+  meters: number,
+  mode: keyof typeof RAIL_EFFECTIVE_KMH = pickRailMode(meters),
+): number {
+  const km = meters / 1000; // 直线距离；系数已含绕行折算
+  return Math.max(15, Math.round((km / RAIL_EFFECTIVE_KMH[mode]) * 60 + RAIL_STATION_OVERHEAD_MIN));
+}
+
 /** 按距离挑选合理的城际交通方式。 */
 export function pickIntercityMode(meters: number): keyof typeof INTERCITY_SPEED_KMH {
   const km = meters / 1000;

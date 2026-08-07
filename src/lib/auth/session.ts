@@ -3,6 +3,7 @@ import { get, nowIso, run, uuid } from "@/lib/db";
 import { grantCredits, ensureAccount } from "@/lib/credits/ledger";
 import { AppError } from "@/lib/errors";
 import { ANONYMOUS_USER_EMAIL, AUTH_DISABLED } from "./config";
+import { ensureAnonymousAllowance } from "./anonymous";
 
 export const SESSION_COOKIE = "m48_session";
 const SESSION_DAYS = 30;
@@ -72,12 +73,20 @@ function upsertUser(email: string): User {
   const bootstrap = (process.env.BOOTSTRAP_ADMIN_EMAIL ?? "").trim().toLowerCase();
   const role = bootstrap && bootstrap === email ? "admin" : "user";
   const id = uuid();
-  run("insert into users (id, email, role, created_at) values (?,?,?,?)", id, email, role, nowIso());
+  try {
+    run("insert into users (id, email, role, created_at) values (?,?,?,?)", id, email, role, nowIso());
+  } catch (err) {
+    // 并发的首次请求可能同时插入同一邮箱，唯一索引会拦下后来者
+    const raced = get<User>("select * from users where email = ?", email);
+    if (raced) return raced;
+    throw err;
+  }
   ensureAccount(id);
   // 新用户赠送（规格书 §4.1）。refId = 用户 id，保证只发一次。
   grantCredits(id, WELCOME_CREDITS, "新用户赠送", `welcome:${id}`);
   return get<User>("select * from users where id = ?", id)!;
 }
+
 
 export function createSession(userId: string): string {
   const token = uuid() + uuid().replace(/-/g, "");
@@ -93,7 +102,11 @@ export function destroySession(token: string): void {
 }
 
 export async function getCurrentUser(): Promise<User | null> {
-  if (AUTH_DISABLED) return upsertUser(ANONYMOUS_USER_EMAIL);
+  if (AUTH_DISABLED) {
+    const guest = upsertUser(ANONYMOUS_USER_EMAIL);
+    ensureAnonymousAllowance(guest);
+    return guest;
+  }
 
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;

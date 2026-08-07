@@ -16,7 +16,7 @@ import {
   searchDirectTrains, toPricedOption, type DirectTrain,
 } from "@/lib/providers/train/12306";
 import {
-  estimateCityMinutes, estimateTransitCostCents, haversine, pickCityMode,
+  estimateCityMinutes, estimateRailMinutes, estimateTransitCostCents, haversine, pickCityMode, pickRailMode,
 } from "@/lib/geo";
 import {
   addDays, daysBetween, zSkeletonDraft, zDraftDay,
@@ -314,10 +314,17 @@ async function buildPlan(
     }
   });
 
+  // 每段的权威时长：有实时车次用车次时长，否则用铁路系数估算。
+  // ★ 不能回落到 legInfos[i].durationMinutes —— 那是按 pickIntercityMode 算的，
+  //   长距离会当成航班（600km/h），给一段「高铁」配上飞机时长。
+  const legMinutes: number[] = legDayIndex.map((_, i) =>
+    trainsByLeg[i][0]?.durationMinutes
+    ?? estimateRailMinutes(legInfos[i].distanceMeters),
+  );
+
   legDayIndex.forEach((dayIdx, i) => {
-    const durationMinutes = trainsByLeg[i][0]?.durationMinutes ?? legInfos[i].durationMinutes;
-    if (durationMinutes >= 120) {
-      travelMinutesByDay.set(dayIdx, (travelMinutesByDay.get(dayIdx) ?? 0) + durationMinutes);
+    if (legMinutes[i] >= 120) {
+      travelMinutesByDay.set(dayIdx, (travelMinutesByDay.get(dayIdx) ?? 0) + legMinutes[i]);
     }
   });
 
@@ -339,7 +346,7 @@ async function buildPlan(
     legs: chain.slice(0, -1).map((from, i) => ({
       fromCity: from.name,
       toCity: chain[i + 1].name,
-      durationMinutes: trainsByLeg[i][0]?.durationMinutes ?? legInfos[i].durationMinutes,
+      durationMinutes: legMinutes[i],
       suggestedMode: "火车（优先采用 12306 实时可售车次）",
     })),
     stayAreaHints: stayHints,
@@ -525,7 +532,10 @@ async function buildPlan(
       };
     }
 
-    const mode: IntercityMode = info.distanceMeters >= 150_000 ? "highspeed_rail" : "train";
+    const mode: IntercityMode = pickRailMode(info.distanceMeters);
+    // ★ 用铁路系数估时长，不能沿用 info.durationMinutes ——
+    //   那是 pickIntercityMode 算的，长距离会按航班速度给出时长（见 geo.ts 注释）
+    const railMinutes = legMinutes[i];
     const amount = estimateIntercityPrice(mode, info.distanceMeters, request.travelers.count);
     const code = warningCodeFor(mode);
     warnings.push({
@@ -539,9 +549,9 @@ async function buildPlan(
       toCity: to.name,
       departDate,
       mode,
-      durationMinutes: info.durationMinutes,
+      durationMinutes: railMinutes,
       distanceMeters: info.distanceMeters,
-      occupiesDayIndex: info.durationMinutes >= 120 ? legDayIndex[i] : null,
+      occupiesDayIndex: railMinutes >= 120 ? legDayIndex[i] : null,
       options: [
         estimateIntercityOption(mode, info.distanceMeters, request.travelers.count,
           from.name, to.name, departDate),

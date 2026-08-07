@@ -100,12 +100,20 @@ function seedCatalog(db: DatabaseSync) {
      on conflict(id) do nothing`,
   );
   // 规格书 §3.1：两档均为 DeepSeek，精品档 = v4-pro + 思考模式
+  // 两档统一使用 deepseek-v4-flash（2026-07-31 版），只靠思考模式区分。
+  // v4-pro 是 preview，benchmark 不及 flash，已不再使用。
   // maxTokens 需覆盖 reasoning + content：精品档开思考，预算要给足，
   // 否则推理吃光 token 会返回 finish_reason="length" 且 content 为空。
   plan.run("quick", "快速规划", "deepseek", "deepseek-v4-flash", 0, 100, 1, 0,
     JSON.stringify({ timeoutMs: 90_000, maxTokens: 8000 }), ts);
-  plan.run("premium", "精品规划", "deepseek", "deepseek-v4-pro", 1, 500, 1, 1,
+  plan.run("premium", "精品规划", "deepseek", "deepseek-v4-flash", 1, 500, 1, 1,
     JSON.stringify({ timeoutMs: 180_000, maxTokens: 16000 }), ts);
+
+  // 已存在的库需要跟着迁移：模型 ID 与精品档定价都变了
+  db.prepare(
+    `update model_plans set model_id = 'deepseek-v4-flash', updated_at = ?
+      where model_id = 'deepseek-v4-pro'`,
+  ).run(ts);
 
   const mult = db.prepare(
     `insert into duration_multipliers (min_days, max_days, multiplier)
