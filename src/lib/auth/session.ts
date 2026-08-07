@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { get, nowIso, run, uuid } from "@/lib/db";
 import { grantCredits, ensureAccount } from "@/lib/credits/ledger";
 import { AppError } from "@/lib/errors";
+import { ANONYMOUS_USER_EMAIL, AUTH_DISABLED } from "./config";
 
 export const SESSION_COOKIE = "m48_session";
 const SESSION_DAYS = 30;
@@ -92,6 +93,8 @@ export function destroySession(token: string): void {
 }
 
 export async function getCurrentUser(): Promise<User | null> {
+  if (AUTH_DISABLED) return upsertUser(ANONYMOUS_USER_EMAIL);
+
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
   if (!token) return null;
