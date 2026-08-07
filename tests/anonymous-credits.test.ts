@@ -11,23 +11,29 @@ const { get, nowIso, run, uuid } = await import("@/lib/db");
 const { ensureAccount, getAccount, grantCredits, reserveCredits, settleCredits } =
   await import("@/lib/credits/ledger");
 const { ensureAnonymousAllowance } = await import("@/lib/auth/anonymous");
-const { AUTH_DISABLED, ANONYMOUS_USER_EMAIL, ANONYMOUS_CREDIT_FLOOR } =
+const { AUTH_DISABLED, ANONYMOUS_CREDIT_FLOOR, isAnonymousEmail, newAnonymousEmail } =
   await import("@/lib/auth/config");
 
 /**
- * AUTH_DISABLED 下所有访客共用一个账户，而管理端要求 admin 角色（匿名拿不到），
- * 发放 Credits 与生成兑换码两条补充途径都是 403。没有自动补额，账户会在
- * 赠送额度用完后永久锁死，且无任何恢复手段。
+ * AUTH_DISABLED 下管理端要求 admin 角色（匿名拿不到），发放 Credits 与生成兑换码
+ * 两条补充途径都是 403。没有自动补额，账户会在赠送额度用完后永久锁死。
  */
 
-const guest = { id: "", email: ANONYMOUS_USER_EMAIL };
+function makeGuest() {
+  const guest = { id: uuid(), email: newAnonymousEmail() };
+  run("insert into users (id, email, role, created_at) values (?,?,?,?)",
+    guest.id, guest.email, "user", nowIso());
+  ensureAccount(guest.id);
+  grantCredits(guest.id, 200, "访客赠送", `welcome:${guest.id}`);
+  return guest;
+}
+
+const guest = { id: "", email: "" };
 
 before(() => {
-  guest.id = uuid();
-  run("insert into users (id, email, role, created_at) values (?,?,?,?)",
-    guest.id, ANONYMOUS_USER_EMAIL, "user", nowIso());
-  ensureAccount(guest.id);
-  grantCredits(guest.id, 200, "新用户赠送", `welcome:${guest.id}`);
+  const made = makeGuest();
+  guest.id = made.id;
+  guest.email = made.email;
 });
 
 after(() => {
@@ -89,6 +95,55 @@ test("非匿名账户不受影响", () => {
     normal.id, normal.email, "user", nowIso());
   ensureAccount(normal.id);
 
+  assert.equal(isAnonymousEmail(normal.email), false);
   ensureAnonymousAllowance(normal);
   assert.equal(getAccount(normal.id).available, 0, "普通账户不应被自动补额");
+});
+
+test("★ 每位访客一个独立账户：额度互不影响", () => {
+  const a = makeGuest();
+  const b = makeGuest();
+  assert.notEqual(a.id, b.id);
+  assert.notEqual(a.email, b.email);
+
+  // A 花光额度并触发补额
+  while (getAccount(a.id).available >= 100) {
+    const jobId = uuid();
+    reserveCredits(a.id, jobId, 100);
+    settleCredits(a.id, jobId, 100);
+  }
+  ensureAnonymousAllowance(a);
+  assert.equal(getAccount(a.id).available, ANONYMOUS_CREDIT_FLOOR);
+
+  // B 完全不受影响，仍是原始赠送额度
+  assert.equal(getAccount(b.id).available, 200, "B 的余额不应被 A 的消费或补额改变");
+});
+
+test("★ 补额 refId 必须带用户：第二位访客同样能补到额", () => {
+  // 曾经 refId 只有时间桶，账本唯一索引是全局的，
+  // 于是同一小时内第二位访客会命中第一位的 refId 而拿不到补额。
+  const a = makeGuest();
+  const b = makeGuest();
+
+  for (const g of [a, b]) {
+    while (getAccount(g.id).available >= 100) {
+      const jobId = uuid();
+      reserveCredits(g.id, jobId, 100);
+      settleCredits(g.id, jobId, 100);
+    }
+  }
+  ensureAnonymousAllowance(a);
+  ensureAnonymousAllowance(b);
+
+  assert.equal(getAccount(a.id).available, ANONYMOUS_CREDIT_FLOOR, "A 应补到门槛");
+  assert.equal(getAccount(b.id).available, ANONYMOUS_CREDIT_FLOOR, "B 也必须补到门槛");
+});
+
+test("生成的匿名邮箱能被识别，且每次不同", () => {
+  const first = newAnonymousEmail();
+  const second = newAnonymousEmail();
+  assert.notEqual(first, second);
+  assert.ok(isAnonymousEmail(first));
+  assert.ok(isAnonymousEmail(second));
+  assert.ok(isAnonymousEmail("guest@m48.local"), "旧的共享账户仍应被识别");
 });

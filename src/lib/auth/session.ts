@@ -2,7 +2,9 @@ import { cookies } from "next/headers";
 import { get, nowIso, run, uuid } from "@/lib/db";
 import { grantCredits, ensureAccount } from "@/lib/credits/ledger";
 import { AppError } from "@/lib/errors";
-import { ANONYMOUS_USER_EMAIL, AUTH_DISABLED } from "./config";
+import {
+  ANONYMOUS_CREDIT_FLOOR, AUTH_DISABLED, isAnonymousEmail, newAnonymousEmail,
+} from "./config";
 import { ensureAnonymousAllowance } from "./anonymous";
 
 export const SESSION_COOKIE = "m48_session";
@@ -102,27 +104,47 @@ export function destroySession(token: string): void {
 }
 
 export async function getCurrentUser(): Promise<User | null> {
-  if (AUTH_DISABLED) {
-    const guest = upsertUser(ANONYMOUS_USER_EMAIL);
-    ensureAnonymousAllowance(guest);
-    return guest;
-  }
-
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
-  if (!token) return null;
-  const row = get<User & { expires_at: string }>(
-    `select u.*, s.expires_at from sessions s
-       join users u on u.id = s.user_id
-      where s.id = ?`,
-    token,
-  );
-  if (!row) return null;
-  if (row.expires_at < nowIso()) {
-    destroySession(token);
-    return null;
+
+  if (token) {
+    const row = get<User & { expires_at: string }>(
+      `select u.*, s.expires_at from sessions s
+         join users u on u.id = s.user_id
+        where s.id = ?`,
+      token,
+    );
+    if (row && row.expires_at >= nowIso()) {
+      const user = { id: row.id, email: row.email, role: row.role, created_at: row.created_at };
+      if (AUTH_DISABLED) ensureAnonymousAllowance(user);
+      return user;
+    }
+    if (row) destroySession(token);
   }
-  return { id: row.id, email: row.email, role: row.role, created_at: row.created_at };
+
+  if (!AUTH_DISABLED) return null;
+
+  // 免登录模式：没有有效会话就发一位新访客身份。
+  // ★ 每位访客独立账户，额度与行程互不相干；身份靠 cookie 维系。
+  //   本函数只在 Route Handler 中被调用，所以这里写 cookie 是安全的。
+  const guest = createAnonymousUser();
+  store.set(SESSION_COOKIE, createSession(guest.id), sessionCookieOptions);
+  return guest;
+}
+
+function createAnonymousUser(): User {
+  const id = uuid();
+  const email = newAnonymousEmail();
+  run("insert into users (id, email, role, created_at) values (?,?,?,?)", id, email, "user", nowIso());
+  ensureAccount(id);
+  // 直接发到补额门槛，避免「刚拿 200、下一个请求就变 600」的跳变
+  grantCredits(id, ANONYMOUS_CREDIT_FLOOR, "访客赠送", `welcome:${id}`);
+  return get<User>("select * from users where id = ?", id)!;
+}
+
+/** 供 UI 判断是否显示为「访客」。 */
+export function isAnonymousUser(user: User): boolean {
+  return isAnonymousEmail(user.email);
 }
 
 export async function requireUser(): Promise<User> {

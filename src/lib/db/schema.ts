@@ -1,3 +1,12 @@
+/**
+ * M48 本地 MVP schema（SQLite）。对应规格书 §5。
+ *
+ * ★ 以 TS 字符串而非 .sql 文件保存：db/index.ts 若用 readFileSync 读盘，
+ *   就会把 node:fs 带进 bundle，而 instrumentation 会被编译到 edge runtime，
+ *   webpack 报 UnhandledSchemeError 并让所有 API 路由 500。
+ *   内联后该模块与打包器无关，也不再依赖进程工作目录。
+ */
+export const SCHEMA_SQL = `
 -- M48 本地 MVP schema (SQLite)
 -- 对应规格书 §5。本地版与 Postgres 版的差异见 README「与规格书的偏差」。
 --   uuid        -> text（应用侧 crypto.randomUUID()）
@@ -223,3 +232,4 @@ create table if not exists route_cache (
   fetched_at  text not null,
   expires_at  text not null
 );
+`;

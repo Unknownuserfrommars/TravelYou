@@ -6,7 +6,32 @@
  */
 export const AUTH_DISABLED = true;
 
-export const ANONYMOUS_USER_EMAIL = "guest@m48.local";
+/**
+ * 匿名账户的邮箱形态：`guest-<随机>@m48.local`。
+ *
+ * ★ 每位访客一个独立账户 —— 额度、行程、账本互不相干。
+ *   早先所有访客共用一个 `guest@m48.local`，等于共享钱包和行程列表，
+ *   任何人都能看到别人的行程、花掉别人的额度。
+ *
+ * 身份靠 session cookie 维系，仍然不需要登录。清 cookie 就是一位新访客。
+ */
+export const ANONYMOUS_EMAIL_PREFIX = "guest-";
+export const ANONYMOUS_EMAIL_DOMAIN = "@m48.local";
+
+/** 早期共享账户，保留识别能力以便老数据仍能自动补额。 */
+const LEGACY_SHARED_ANONYMOUS_EMAIL = "guest@m48.local";
+
+export function isAnonymousEmail(email: string): boolean {
+  return (
+    email === LEGACY_SHARED_ANONYMOUS_EMAIL
+    || (email.startsWith(ANONYMOUS_EMAIL_PREFIX) && email.endsWith(ANONYMOUS_EMAIL_DOMAIN))
+  );
+}
+
+export function newAnonymousEmail(): string {
+  const suffix = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+  return `${ANONYMOUS_EMAIL_PREFIX}${suffix}${ANONYMOUS_EMAIL_DOMAIN}`;
+}
 
 /**
  * 匿名体验额度。

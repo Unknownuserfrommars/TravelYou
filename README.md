@@ -45,7 +45,7 @@ cp .env.example .env.local
 
 ```bash
 pnpm dev         # 开发服务器
-pnpm test        # 57 个单元/集成测试
+pnpm test        # 60 个单元/集成测试
 pnpm typecheck   # tsc --noEmit
 pnpm build       # 生产构建
 ```
@@ -134,17 +134,35 @@ node --import ./tests/register.mjs scripts/run-pipeline.mjs quick
 `pickRailMode()` 的高铁阈值也从 150km 降到 **50km** —— 国内短途城际基本都是高铁，
 京津城际 111km 只要 33 分钟，按 150km 划线会把它误判成普速。见 `src/lib/geo.ts`。
 
-### 5. 匿名模式会把账户永久锁死
+### 5. 匿名模式：共享账户 + 无法充值 = 永久锁死
 
-`AUTH_DISABLED = true` 下所有访客共用 `guest@m48.local` 一个账户，而管理端要求
-admin 角色 —— 匿名用户拿不到，于是 `/api/admin/grants`、`/api/admin/redeem-codes`
-全部 403。赠送的 200 Credits 只够快速档跑两次（精品档 500 更是**一次都跑不了**），
-之后账户永久锁死且没有任何恢复途径。
+原先 `AUTH_DISABLED = true` 下**所有访客共用** `guest@m48.local` 一个账户——
+共享钱包、共享行程列表，任何人都能看到别人的行程、花掉别人的额度。
+而管理端要求 admin 角色（匿名拿不到），`/api/admin/grants`、
+`/api/admin/redeem-codes` 全是 403，赠送额度用完后没有任何恢复途径。
 
-修法：`ensureAnonymousAllowance()` 在余额低于门槛时补到 `ANONYMOUS_CREDIT_FLOOR`
-（默认 600），每个冷却窗口最多补一次——用带时间桶的 refId 实现，靠 `grantCredits`
-本身的幂等性生效，不额外存状态。补额照常写账本，可审计。
-门槛与冷却见 `src/lib/auth/config.ts`，逻辑在 `src/lib/auth/anonymous.ts`。
+两处都修了：
+
+- **每位访客一个独立账户**。首次访问发一个 `guest-<随机>@m48.local` 账户并下发
+  session cookie，额度/行程/账本完全隔离；仍然不需要登录，清 cookie 就是新访客。
+- **额度见底自动补足**。`ensureAnonymousAllowance()` 补到
+  `ANONYMOUS_CREDIT_FLOOR`（默认 600），每个冷却窗口最多一次——用
+  `anon_topup:<用户id>:<时间桶>` 作 refId，靠 `grantCredits` 自身的幂等性生效。
+  ★ refId 必须带用户 id：账本唯一索引是全局的，只用时间桶会让第二位访客
+  命中第一位的 refId 而拿不到补额。
+
+见 `src/lib/auth/config.ts` 与 `src/lib/auth/anonymous.ts`。
+
+### 6. instrumentation.ts 会被编译到 edge runtime
+
+用 Next 的 `instrumentation.ts` 拉起兜底扫描，它经 sweeper → db 依赖
+`node:sqlite` / `node:fs`。该入口会**同时**编译到 edge runtime，webpack 报
+`UnhandledSchemeError: Reading from "node:sqlite" is not handled by plugins`，
+结果所有 API 路由 500。运行时的 `NEXT_RUNTIME` 判断挡不住打包期的静态分析。
+
+改成在首次打开数据库时启动扫描（那一定在 Node runtime 里），并删掉
+`instrumentation.ts`。同时把 `schema.sql` 内联成 `schema.ts` 字符串，
+db 模块不再 import `node:fs` / `node:path`，与打包器彻底解耦。
 
 ---
 
@@ -155,7 +173,7 @@ admin 角色 —— 匿名用户拿不到，于是 `/api/admin/grants`、`/api/a
 
 | 规格书 | 本地版 | 说明 |
 | --- | --- | --- |
-| Supabase Postgres | **SQLite**（`node:sqlite`，Node 24 内置） | 零原生编译。DDL 见 `src/lib/db/schema.sql`，与 §5 的 Postgres 版一一对应 |
+| Supabase Postgres | **SQLite**（`node:sqlite`，Node 24 内置） | 零原生编译。DDL 见 `src/lib/db/schema.ts`，与 §5 的 Postgres 版一一对应 |
 | RLS 行级权限 | **查询层归属校验** | 单进程服务端，每个读写都带 `user_id` 判断。RLS 语义写在注释里，迁移时可直接翻译 |
 | `SELECT ... FOR UPDATE` | **`BEGIN IMMEDIATE` + 同步执行** | SQLite 串行化写入，同样保证「读余额→判断→写入」的临界区不可分割。`tx()` 可重入 |
 | Supabase Auth 邮箱 OTP | **OTP 打印到终端** | 无需邮件服务。流程与线上一致，只换发送通道 |
@@ -196,7 +214,7 @@ admin 角色 —— 匿名用户拿不到，于是 `/api/admin/grants`、`/api/a
 ```
 src/
   lib/
-    db/            SQLite 连接、可重入事务、schema.sql、目录数据 seed
+    db/            SQLite 连接、可重入事务、schema.ts（内联 DDL）、目录数据 seed
     credits/       账本：发放/兑换/冻结/结算/释放/退款，全部幂等
     auth/          临时免登录开关 + 邮箱 OTP / 会话（保留待恢复）
     types/trip.ts  ★ TripPlan 完整 Zod schema（规格书 §4，全系统的中心契约）
@@ -216,7 +234,7 @@ src/
     errors.ts      §12 错误码表（25 个错误码 + 8 个警告码）
     quote.ts       报价、requestHash
   app/             页面与 API 路由
-tests/             57 个测试（含账本并发与幂等、算法用例、12306 契约、铁路兜底、匿名补额）
+tests/             60 个测试（含账本并发与幂等、算法用例、12306 契约、铁路兜底、匿名补额）
 ```
 
 ### 兜底扫描
@@ -235,7 +253,7 @@ tests/             57 个测试（含账本并发与幂等、算法用例、1230
 
 ## 测试覆盖
 
-57 个测试，`pnpm test` 全绿。重点在最容易出错也最要命的地方：
+60 个测试，`pnpm test` 全绿。重点在最容易出错也最要命的地方：
 
 - **账本**（14 个）：并发双花、结算/释放/发放/退款各自的幂等、账本 UPDATE/DELETE
   被触发器拒绝、兑换码只能用一次、流水快照与余额始终一致

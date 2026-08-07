@@ -1,21 +1,39 @@
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
-import path from "node:path";
+import { SCHEMA_SQL } from "./schema";
 
 export type Row = Record<string, unknown>;
 
-// M48_DB_PATH 让测试指向临时库；未设置时用项目内的 data/m48.db
-const DB_PATH = process.env.M48_DB_PATH || path.join(process.cwd(), "data", "m48.db");
-const SCHEMA_PATH = path.join(process.cwd(), "src", "lib", "db", "schema.sql");
+// M48_DB_PATH 让测试指向临时库；未设置时用项目内的 data/m48.db。
+// 不用 node:path —— 见 schema.ts 顶部注释，避免把 node: 内置模块带进 bundle。
+const DB_PATH = process.env.M48_DB_PATH || `${process.cwd()}/data/m48.db`;
 
 // Next.js dev 会热重载模块，用 globalThis 保证连接与迁移只做一次。
 const g = globalThis as unknown as { __m48db?: DatabaseSync };
 
 function open(): DatabaseSync {
   const db = new DatabaseSync(DB_PATH);
-  db.exec(readFileSync(SCHEMA_PATH, "utf8"));
+  db.exec(SCHEMA_SQL);
   seedCatalog(db);
+  startSweeperOnce();
   return db;
+}
+
+/**
+ * 拉起兜底扫描。
+ *
+ * ★ 不用 Next 的 instrumentation.ts：那个入口会被同时编译到 edge runtime，
+ *   而它经 sweeper → db 依赖 node:sqlite / node:fs，webpack 报
+ *   UnhandledSchemeError，结果所有 API 路由 500。
+ *   改成在首次打开数据库时启动 —— 那一定发生在 Node runtime 里。
+ *   动态 import 同时避免 db ↔ sweeper 的循环依赖。
+ */
+function startSweeperOnce(): void {
+  void import("@/lib/pipeline/sweeper")
+    .then(({ sweepStuckJobs, startSweeper }) => {
+      sweepStuckJobs(); // 先清掉上次进程遗留的孤儿任务
+      startSweeper();
+    })
+    .catch((err) => console.error("[m48] sweeper failed to start:", err));
 }
 
 export function getDb(): DatabaseSync {

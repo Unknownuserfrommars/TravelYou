@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { AUTH_DISABLED } from "@/lib/auth/config";
 
 interface Me {
-  user: { id: string; email: string; role: string } | null;
+  user: { id: string; email: string | null; displayName: string; anonymous: boolean; role: string } | null;
   credits?: { available: number; reserved: number };
 }
 
@@ -75,7 +75,7 @@ export function Nav() {
               <span className="muted"> Credits</span>
               {!!me.credits?.reserved && <span className="muted"> (冻结 {me.credits.reserved})</span>}
             </span>
-            <span className="muted hidden sm:inline">{me.user.email}</span>
+            <span className="muted hidden sm:inline">{me.user.displayName}</span>
             <button onClick={logout} className="btn btn-ghost">
               退出
             </button>
