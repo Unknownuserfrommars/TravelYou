@@ -2,6 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import Link from "next/link";
+import { AUTH_DISABLED } from "@/lib/auth/config";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -10,6 +12,16 @@ export default function LoginPage() {
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  if (AUTH_DISABLED) {
+    return (
+      <div className="panel mx-auto max-w-sm p-6 text-center">
+        <h1 className="text-xl font-semibold">当前无需登录</h1>
+        <p className="muted my-4 text-sm">烟雾测试期间已启用统一访客账户。</p>
+        <Link href="/" className="btn btn-primary inline-block">开始规划</Link>
+      </div>
+    );
+  }
 
   async function sendOtp() {
     setBusy(true);

@@ -4,8 +4,8 @@
 `C:\Users\Kevin\Documents\Codex\2026-08-07\plan\outputs\AI旅行规划MVP-产品与技术实施方案-v2.md`
 （下称「规格书」），代码里的 `§x.y` 注释都指向该文档对应章节。
 
-**当前状态**：登录 → 报价 → 冻结 → 生成 → 校验 → 结算 → 查看 → 免费切档 全链路跑通。
-不含任何支付功能（按要求）。
+**当前状态**：免登录访客 → 报价 → 冻结 → 生成 → 12306 实时火车查询 → 校验 →
+结算 → 查看 → 免费切档 全链路跑通。不含任何支付功能（按要求）。
 
 ---
 
@@ -16,11 +16,12 @@ pnpm install
 pnpm dev
 ```
 
-打开 http://localhost:3000 → 「登录」→ 输入邮箱 → **验证码打印在运行 `pnpm dev` 的终端里**，
-不发邮件。首次登录自动建账户并赠送 200 Credits。
+打开 http://localhost:3000 即可使用。烟雾测试期间登录已关闭，所有请求使用统一访客账户，
+首次启动自动赠送 200 Credits。恢复邮箱 OTP 登录时，把
+`src/lib/auth/config.ts` 的 `AUTH_DISABLED` 改回 `false`。
 
-`BOOTSTRAP_ADMIN_EMAIL` 指定的邮箱首次登录即为管理员，可访问 `/admin`
-发放 Credits、生成兑换码、查看任务与成本。
+免登录期间不会授予管理员权限；恢复登录后，`BOOTSTRAP_ADMIN_EMAIL` 指定的邮箱首次登录
+即为管理员，可访问 `/admin` 发放 Credits、生成兑换码、查看任务与成本。
 
 ### 环境变量
 
@@ -34,7 +35,7 @@ cp .env.example .env.local
 | --- | :---: | --- |
 | `DEEPSEEK_API_KEY` | ✅ | 唯一的模型供应商 |
 | `AMAP_WEB_SERVICE_KEY` | — | 不填则用内置离线 POI 数据集（见下） |
-| `SESSION_SECRET` | ✅ | 任意长随机串 |
+| `SESSION_SECRET` | 登录恢复后 | 任意长随机串；免登录烟雾测试期间不读取 |
 | `BOOTSTRAP_ADMIN_EMAIL` | — | 该邮箱首次登录自动成为管理员 |
 
 ⚠️ 高德的 Key 必须是 **Web 服务** 类型，不是 Web端(JS API) 类型，否则所有请求返回
@@ -44,10 +45,18 @@ cp .env.example .env.local
 
 ```bash
 pnpm dev         # 开发服务器
-pnpm test        # 43 个单元/集成测试
+pnpm test        # 46 个单元/集成测试
 pnpm typecheck   # tsc --noEmit
 pnpm build       # 生产构建
 ```
+
+### 12306 火车查询
+
+当前烟雾测试强制所有跨城段只使用火车/高铁。服务端按
+[Joooook/12306-mcp](https://github.com/Joooook/12306-mcp) 的站点目录与
+`leftTicket/query*` 数据契约查询 12306，并把最多 3 个可售直达车次、出发/到达站、时刻、
+席别、余票状态和总价写入行程。查询失败或不在售票期内时只降级为明确标注的铁路估算，
+不会改荐飞机、汽车或巴士。实时结果仅供规划，购票前仍需在 12306 再次确认。
 
 不经过 Web 层直接跑一次完整管线（排查问题时最有用）：
 
@@ -156,12 +165,13 @@ src/
   lib/
     db/            SQLite 连接、可重入事务、schema.sql、目录数据 seed
     credits/       账本：发放/兑换/冻结/结算/释放/退款，全部幂等
-    auth/          邮箱 OTP + 会话
+    auth/          临时免登录开关 + 邮箱 OTP / 会话（保留待恢复）
     types/trip.ts  ★ TripPlan 完整 Zod schema（规格书 §4，全系统的中心契约）
     providers/
       model/       DeepSeekProvider（含 thinking 开关、空响应重试、截断检测）
       place/       PlaceProvider 抽象 + 高德实现 + 离线种子实现
       pricing/     EstimatePricingProvider（只出区间与深链，不编造班次）
+      train/       12306 实时直达车次查询与票价/余票归一化
     pipeline/
       city-order.ts     §8.1 固定起终点的开放路径 + 最近邻 + 2-opt
       day-allocation.ts §8.2 城市天数分配
@@ -173,7 +183,7 @@ src/
     errors.ts      §12 错误码表（25 个错误码 + 8 个警告码）
     quote.ts       报价、requestHash
   app/             页面与 API 路由
-tests/             43 个测试（含账本并发与幂等、三个算法的手算用例）
+tests/             46 个测试（含账本并发与幂等、算法用例、12306 契约）
 ```
 
 ### 兜底扫描
@@ -192,13 +202,14 @@ tests/             43 个测试（含账本并发与幂等、三个算法的手�
 
 ## 测试覆盖
 
-43 个测试，`pnpm test` 全绿。重点在最容易出错也最要命的地方：
+46 个测试，`pnpm test` 全绿。重点在最容易出错也最要命的地方：
 
 - **账本**（14 个）：并发双花、结算/释放/发放/退款各自的幂等、账本 UPDATE/DELETE
   被触发器拒绝、兑换码只能用一次、流水快照与余额始终一致
 - **三个算法**：都用规格书里的手算用例做断言 —— 天数分配（日期必须完整覆盖）、
   预算重算（均衡档合计 386640 分）、城市排序（端点固定、幂等、不劣于用户输入）
 - **兜底扫描**（5 个）：卡住的任务被回收、正在跑的不被误伤、补结算幂等
+- **12306**（3 个）：城市/车站编码解析、实时票价与余票归一化、查询请求契约
 
 ---
 

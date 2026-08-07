@@ -13,7 +13,10 @@ import {
   type IntercityMode,
 } from "@/lib/providers/pricing/estimate";
 import {
-  estimateCityMinutes, estimateTransitCostCents, haversine, pickCityMode, pickIntercityMode,
+  searchDirectTrains, toPricedOption, type DirectTrain,
+} from "@/lib/providers/train/12306";
+import {
+  estimateCityMinutes, estimateTransitCostCents, haversine, pickCityMode,
 } from "@/lib/geo";
 import {
   addDays, daysBetween, zSkeletonDraft, zDraftDay,
@@ -73,6 +76,36 @@ function accumulate(acc: ReturnType<typeof usageAccumulator>, usage: ModelUsage,
   acc.reasoningTokens = (acc.reasoningTokens ?? 0) + (usage.reasoningTokens ?? 0);
   acc.cachedInputTokens = (acc.cachedInputTokens ?? 0) + (usage.cachedInputTokens ?? 0);
   acc.costUsd += estimateCostUsd(modelId, usage);
+}
+
+function clockMinutes(value: string): number {
+  const [hours, minutes] = value.split(":").map(Number);
+  return hours * 60 + minutes;
+}
+
+function shiftedClock(value: string, deltaMinutes: number): string {
+  const total = Math.max(0, Math.min(23 * 60 + 59, clockMinutes(value) + deltaMinutes));
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function scheduleTrainOptions(trains: DirectTrain[], returnLeg: boolean): DirectTrain[] {
+  const target = returnLeg ? 17 * 60 : 12 * 60;
+  return [...trains].sort((a, b) => {
+    const aTime = clockMinutes(returnLeg ? a.departTime : a.arriveTime);
+    const bTime = clockMinutes(returnLeg ? b.departTime : b.arriveTime);
+    const aScore = Math.abs(aTime - target) + a.durationMinutes * 0.2;
+    const bScore = Math.abs(bTime - target) + b.durationMinutes * 0.2;
+    return aScore - bScore;
+  }).slice(0, 3);
+}
+
+interface RailDayConstraint {
+  arriveTrainNumber?: string;
+  departTrainNumber?: string;
+  arriveTime?: string;
+  departTime?: string;
+  earliestActivityTime?: string;
+  latestActivityEndTime?: string;
 }
 
 /** 入口。由 POST /api/generations 以 fire-and-forget 方式调用。 */
@@ -232,9 +265,59 @@ async function buildPlan(
     return citySegments[i]?.dayIndexes[0] ?? 1;
   });
   const travelMinutesByDay = new Map<number, number>();
+
+  // 12306 实时直达车次。限制并发，避免多城行程对公共接口形成突发流量。
+  const trainsByLeg: DirectTrain[][] = Array.from({ length: chain.length - 1 }, () => []);
+  for (let offset = 0; offset < chain.length - 1; offset += 4) {
+    const indexes = Array.from(
+      { length: Math.min(4, chain.length - 1 - offset) },
+      (_, index) => offset + index,
+    );
+    await Promise.all(indexes.map(async (i) => {
+      try {
+        const trains = await searchDirectTrains({
+          date: addDays(request.startDate, legDayIndex[i] - 1),
+          fromCity: chain[i].name,
+          toCity: chain[i + 1].name,
+          limit: 20,
+        });
+        trainsByLeg[i] = scheduleTrainOptions(trains, i === chain.length - 2);
+      } catch (error) {
+        console.warn(
+          `[m48] 12306 lookup failed for leg ${i}:`,
+          error instanceof Error ? error.message : "unknown error",
+        );
+      }
+    }));
+  }
+
+  const railConstraintsByDay = new Map<number, RailDayConstraint>();
+  trainsByLeg.forEach((trains, i) => {
+    const train = trains[0];
+    if (!train) return;
+    const dayIndex = legDayIndex[i];
+    const current = railConstraintsByDay.get(dayIndex) ?? {};
+    if (i === chain.length - 2) {
+      railConstraintsByDay.set(dayIndex, {
+        ...current,
+        departTrainNumber: train.trainNumber,
+        departTime: train.departTime,
+        latestActivityEndTime: shiftedClock(train.departTime, -90),
+      });
+    } else {
+      railConstraintsByDay.set(dayIndex, {
+        ...current,
+        arriveTrainNumber: train.trainNumber,
+        arriveTime: train.arriveTime,
+        earliestActivityTime: shiftedClock(train.arriveTime, 60),
+      });
+    }
+  });
+
   legDayIndex.forEach((dayIdx, i) => {
-    if (legInfos[i].durationMinutes >= 120) {
-      travelMinutesByDay.set(dayIdx, (travelMinutesByDay.get(dayIdx) ?? 0) + legInfos[i].durationMinutes);
+    const durationMinutes = trainsByLeg[i][0]?.durationMinutes ?? legInfos[i].durationMinutes;
+    if (durationMinutes >= 120) {
+      travelMinutesByDay.set(dayIdx, (travelMinutesByDay.get(dayIdx) ?? 0) + durationMinutes);
     }
   });
 
@@ -256,8 +339,8 @@ async function buildPlan(
     legs: chain.slice(0, -1).map((from, i) => ({
       fromCity: from.name,
       toCity: chain[i + 1].name,
-      durationMinutes: legInfos[i].durationMinutes,
-      suggestedMode: modeLabel(pickIntercityMode(legInfos[i].distanceMeters)),
+      durationMinutes: trainsByLeg[i][0]?.durationMinutes ?? legInfos[i].durationMinutes,
+      suggestedMode: "火车（优先采用 12306 实时可售车次）",
     })),
     stayAreaHints: stayHints,
   });
@@ -296,6 +379,7 @@ async function buildPlan(
         date: addDays(request.startDate, di - 1),
         theme: themes.get(di) ?? null,
         travelMinutes: travelMinutesByDay.get(di) ?? 0,
+        ...railConstraintsByDay.get(di),
       })),
       candidates,
     });
@@ -327,6 +411,25 @@ async function buildPlan(
     }
   }
   if (!days.length) throw new AppError("E-MODEL-003", "no days produced");
+
+  // 模型只能建议；12306 时刻是硬约束。确定性移除赶不上火车或尚未到站的活动。
+  for (const day of days) {
+    const rail = railConstraintsByDay.get(day.dayIndex);
+    if (!rail) continue;
+    if (rail.earliestActivityTime) {
+      const earliest = clockMinutes(rail.earliestActivityTime);
+      day.activities = day.activities.filter((activity) => clockMinutes(activity.startTime) >= earliest);
+      day.notes.unshift(`${rail.arriveTrainNumber} ${rail.arriveTime} 到站，活动从 ${rail.earliestActivityTime} 后开始。`);
+    }
+    if (rail.latestActivityEndTime) {
+      const latest = clockMinutes(rail.latestActivityEndTime);
+      day.activities = day.activities.filter(
+        (activity) => clockMinutes(activity.startTime) + activity.durationMinutes <= latest,
+      );
+      day.notes.unshift(`${rail.departTrainNumber} ${rail.departTime} 发车，活动须在 ${rail.latestActivityEndTime} 前结束。`);
+    }
+    day.notes = day.notes.slice(0, 3);
+  }
 
   // ── Step 7: enrich（服务端回填坐标/地址/链接，覆盖模型给的任何值）──
   setStage(jobId, "enrich");
@@ -388,17 +491,48 @@ async function buildPlan(
   const intercityLegs: IntercityLeg[] = chain.slice(0, -1).map((from, i) => {
     const to = chain[i + 1];
     const info = legInfos[i];
-    const mode = pickIntercityMode(info.distanceMeters) as IntercityMode;
     const departDate = addDays(request.startDate, legDayIndex[i] - 1);
+    const liveOptions = trainsByLeg[i]
+      .map((train) => toPricedOption(train, request.travelers.count, request.budgetMode))
+      .filter((option): option is NonNullable<typeof option> => option !== null)
+      .slice(0, 3);
+
+    if (liveOptions.length) {
+      const primary = trainsByLeg[i].find(
+        (train) => train.trainNumber === liveOptions[0].providerRef,
+      ) ?? trainsByLeg[i][0];
+      const mode: IntercityMode = /^[GCD]/.test(primary.trainNumber) ? "highspeed_rail" : "train";
+      return {
+        legIndex: i,
+        fromCity: from.name,
+        toCity: to.name,
+        departDate,
+        mode,
+        durationMinutes: primary.durationMinutes,
+        distanceMeters: info.distanceMeters,
+        occupiesDayIndex: primary.durationMinutes >= 120 ? legDayIndex[i] : null,
+        options: liveOptions,
+        price: {
+          label: `${from.name} → ${to.name}（${liveOptions[0].providerRef} ${liveOptions[0].seatName}，${request.travelers.count} 人）`,
+          amount: liveOptions[0].amount,
+          sourceType: "live",
+          provider: "12306-mcp",
+          fetchedAt: liveOptions[0].fetchedAt,
+          refType: "leg",
+          refId: String(i),
+        },
+        note: "12306 余票会实时变化，请在购票前再次确认。",
+      };
+    }
+
+    const mode: IntercityMode = info.distanceMeters >= 150_000 ? "highspeed_rail" : "train";
     const amount = estimateIntercityPrice(mode, info.distanceMeters, request.travelers.count);
     const code = warningCodeFor(mode);
-    if (!warnings.some((w) => w.code === code)) {
-      warnings.push({
-        code, severity: "info",
-        message: WARNINGS[code as keyof typeof WARNINGS] ?? "价格为估算值",
-        refType: "leg", refId: String(i),
-      });
-    }
+    warnings.push({
+      code, severity: "info",
+      message: `${from.name} → ${to.name}：${WARNINGS[code as keyof typeof WARNINGS] ?? "价格为估算值"}`,
+      refType: "leg", refId: String(i),
+    });
     return {
       legIndex: i,
       fromCity: from.name,
@@ -421,7 +555,7 @@ async function buildPlan(
         refType: "leg",
         refId: String(i),
       },
-      note: mode === "highspeed_rail" || mode === "train" ? "请前往 12306 复核实际票价与余票" : null,
+      note: "本次未取得可售直达车次；仅保留铁路估算，不会改荐飞机或汽车。",
     };
   });
 
@@ -560,6 +694,20 @@ async function buildPlan(
       fetchedAt: nowIso(), coverage: `${modelPlan.modelId}${modelPlan.thinking ? "（思考模式）" : ""}`,
     },
   ];
+  const liveRailLegs = intercityLegs.filter((leg) => leg.price.sourceType === "live").length;
+  const estimatedRailLegs = intercityLegs.length - liveRailLegs;
+  if (liveRailLegs > 0) {
+    provenance.push({
+      domain: "rail", provider: "12306-mcp", sourceType: "live",
+      fetchedAt: nowIso(), coverage: `${liveRailLegs} 段实时直达车次与余票`,
+    });
+  }
+  if (estimatedRailLegs > 0) {
+    provenance.push({
+      domain: "rail", provider: "estimate", sourceType: "estimate",
+      fetchedAt: nowIso(), coverage: `${estimatedRailLegs} 段铁路兜底估算`,
+    });
+  }
   if (!isLivePlaceData()) {
     plan.warnings.unshift({
       code: "W-POI-SEED", severity: "info",

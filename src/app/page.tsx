@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { AUTH_DISABLED } from "@/lib/auth/config";
 
 const INTERESTS = ["历史", "人文", "自然", "美食", "购物", "摄影", "亲子", "夜生活"];
 const GROUP_TYPES = [
@@ -22,14 +23,14 @@ function today(offset = 0) {
 
 export default function PlanPage() {
   const router = useRouter();
-  const [authed, setAuthed] = useState<boolean | null>(null);
+  const [authed, setAuthed] = useState<boolean | null>(AUTH_DISABLED ? true : null);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [placeData, setPlaceData] = useState<"amap" | "seed">("seed");
 
   const [originCity, setOriginCity] = useState("上海");
   const [returnCity, setReturnCity] = useState("上海");
-  const [startDate, setStartDate] = useState(today(14));
-  const [endDate, setEndDate] = useState(today(17));
+  const [startDate, setStartDate] = useState(today(7));
+  const [endDate, setEndDate] = useState(today(10));
   const [cities, setCities] = useState<string[]>(["北京", "天津"]);
   const [count, setCount] = useState(2);
   const [groupType, setGroupType] = useState("couple");
@@ -48,7 +49,9 @@ export default function PlanPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch("/api/me").then((r) => r.json()).then((d) => setAuthed(Boolean(d.user)));
+    if (!AUTH_DISABLED) {
+      fetch("/api/me").then((r) => r.json()).then((d) => setAuthed(Boolean(d.user)));
+    }
     fetch("/api/model-plans").then((r) => r.json()).then((d) => {
       setPlans(d.plans);
       setPlaceData(d.placeData);
@@ -179,6 +182,9 @@ export default function PlanPage() {
         <h1 className="text-xl font-semibold">规划一次多城旅行</h1>
         <p className="muted mt-1 text-sm">
           景点数据来源：{placeData === "amap" ? "高德实时 POI" : "内置离线数据集（未配置高德 Key）"}
+        </p>
+        <p className="mt-1 text-sm text-amber-500">
+          烟雾测试模式：跨城交通仅规划火车，并实时查询 12306 可售车次。
         </p>
       </div>
 

@@ -12,6 +12,13 @@ const { ensureAccount, grantCredits, reserveCredits, getAccount } = await import
 const { runGeneration } = await import("@/lib/pipeline/run");
 
 const planId = process.argv[2] || "quick";
+const chinaDate = (offset) => new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+}).format(new Date(Date.now() + offset * 86_400_000));
+const clockMinutes = (value) => {
+  const [hours, minutes] = value.split(":").map(Number);
+  return hours * 60 + minutes;
+};
 
 const userId = uuid();
 run("insert into users (id, email, role, created_at) values (?,?,?,?)",
@@ -21,7 +28,7 @@ grantCredits(userId, 2000, "pipeline test", uuid());
 
 const request = {
   originCity: "上海", returnCity: "上海",
-  startDate: "2026-10-01", endDate: "2026-10-04",
+  startDate: chinaDate(7), endDate: chinaDate(10),
   cities: [{ name: "北京", order: 0 }, { name: "天津", order: 1 }],
   travelers: { count: 2, groupType: "couple" },
   totalBudget: { amountCents: 600000, currency: "CNY" },
@@ -71,6 +78,32 @@ if (job.itinerary_id) {
   const tp = JSON.parse(it.trip_plan);
   console.log(`\n《${tp.summary.title}》`);
   console.log(`预计 ¥${(tp.summary.estimatedTotalCents / 100).toFixed(0)} / 预算 ¥${(tp.summary.totalBudgetCents / 100).toFixed(0)}`);
+  console.log("\n跨城火车:");
+  for (const [index, leg] of tp.intercityLegs.entries()) {
+    if (!['highspeed_rail', 'train'].includes(leg.mode)) {
+      throw new Error(`烟雾测试发现非铁路交通: ${leg.mode}`);
+    }
+    const option = leg.options[0];
+    console.log(`  ${leg.fromCity} → ${leg.toCity}: ${option?.providerRef ?? "铁路估算"} ${option?.departTime ?? ""}–${option?.arriveTime ?? ""}`);
+    if (!option?.providerRef) continue;
+    const isReturn = index === tp.intercityLegs.length - 1;
+    const day = tp.days.find((candidate) =>
+      candidate.date === leg.departDate
+      && candidate.cityName === (isReturn ? leg.fromCity : leg.toCity));
+    if (!day) continue;
+    if (!isReturn && option.arriveTime) {
+      const earliest = clockMinutes(option.arriveTime) + 60;
+      if (day.activities.some((activity) => clockMinutes(activity.startTime) < earliest)) {
+        throw new Error(`烟雾测试发现活动早于 ${option.providerRef} 到站时窗`);
+      }
+    }
+    if (isReturn && option.departTime) {
+      const latest = clockMinutes(option.departTime) - 90;
+      if (day.activities.some((activity) => clockMinutes(activity.startTime) + activity.durationMinutes > latest)) {
+        throw new Error(`烟雾测试发现活动晚于 ${option.providerRef} 发车时窗`);
+      }
+    }
+  }
   for (const d of tp.days) {
     console.log(`\n第${d.dayIndex}天 ${d.date} ${d.cityName}${d.theme ? ` — ${d.theme}` : ""}`);
     d.activities.forEach((a, i) => {

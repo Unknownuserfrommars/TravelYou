@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { AUTH_DISABLED } from "@/lib/auth/config";
 
 interface Me {
   user: { id: string; email: string; role: string } | null;
@@ -58,7 +59,16 @@ export function Nav() {
           )}
         </nav>
 
-        {me?.user ? (
+        {AUTH_DISABLED ? (
+          <div className="flex items-center gap-3 text-sm">
+            <span title="可用 / 冻结">
+              <strong>{me?.credits?.available ?? 0}</strong>
+              <span className="muted"> Credits</span>
+              {!!me?.credits?.reserved && <span className="muted"> (冻结 {me.credits.reserved})</span>}
+            </span>
+            <span className="muted hidden sm:inline">免登录体验</span>
+          </div>
+        ) : me?.user ? (
           <div className="flex items-center gap-3 text-sm">
             <span title="可用 / 冻结">
               <strong>{me.credits?.available ?? 0}</strong>

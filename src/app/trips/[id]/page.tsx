@@ -56,6 +56,17 @@ export default function TripDetail({ params }: { params: Promise<{ id: string }>
     lines.push(`${plan.summary.startDate} → ${plan.summary.endDate}（${plan.summary.totalDays} 天），`
       + `${plan.summary.travelers.count} 人，预算 ${yuan(plan.summary.totalBudgetCents)}，`
       + `预计 ${yuan(plan.summary.estimatedTotalCents)}`, "");
+    lines.push("## 跨城火车");
+    for (const leg of plan.intercityLegs) {
+      const option = leg.options[0];
+      lines.push(
+        `- ${leg.departDate} ${leg.fromCity} → ${leg.toCity}`
+        + (option?.providerRef
+          ? `：${option.providerRef} ${option.departTime}–${option.arriveTime} ${option.seatName ?? ""} ${amountText(option.amount)}`
+          : `：铁路估算 ${amountText(leg.price.amount)}`),
+      );
+    }
+    lines.push("");
     for (const day of plan.days) {
       lines.push(`## 第 ${day.dayIndex} 天 · ${day.date} · ${day.cityName}${day.theme ? ` — ${day.theme}` : ""}`);
       day.activities.forEach((a, i) => {
@@ -156,10 +167,22 @@ export default function TripDetail({ params }: { params: Promise<{ id: string }>
                 {leg.departDate} · 约 {Math.floor(leg.durationMinutes / 60)} 小时 {leg.durationMinutes % 60} 分
                 · {SOURCE_LABEL[leg.price.sourceType]}
               </p>
+              {leg.options.some((option) => option.providerRef) && (
+                <div className="mt-2 space-y-1">
+                  {leg.options.map((option) => (
+                    <div key={`${option.providerRef}-${option.departTime}`} className="flex flex-wrap gap-x-2 text-xs">
+                      <strong>{option.providerRef}</strong>
+                      <span>{option.fromStation ?? leg.fromCity} {option.departTime} → {option.toStation ?? leg.toCity} {option.arriveTime}</span>
+                      <span>{option.seatName} · {option.availability}</span>
+                      <span>{amountText(option.amount)} / {s.travelers.count} 人</span>
+                    </div>
+                  ))}
+                </div>
+              )}
               {leg.note && <p className="mt-1 text-xs text-amber-500">{leg.note}</p>}
               {leg.options[0]?.bookingUrl && (
                 <a className="no-print text-xs underline" href={leg.options[0].bookingUrl}
-                  target="_blank" rel="noreferrer">前往查询实际班次与票价 →</a>
+                  target="_blank" rel="noreferrer">前往 12306 确认并购票 →</a>
               )}
             </div>
           ))}

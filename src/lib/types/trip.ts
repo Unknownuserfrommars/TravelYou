@@ -107,6 +107,10 @@ export const zPricedOption = z.object({
   provider: z.string(),
   fetchedAt: z.string(),
   bookingUrl: z.string().nullable(),
+  fromStation: z.string().optional(),
+  toStation: z.string().optional(),
+  seatName: z.string().optional(),
+  availability: z.string().optional(),
 });
 
 export const zIntercityLeg = z.object({
