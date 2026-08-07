@@ -16,6 +16,14 @@ import {
   searchDirectTrains, toPricedOption, type DirectTrain,
 } from "@/lib/providers/train/12306";
 import {
+  searchDirectFlights, toFlightOption, type DirectFlight,
+} from "@/lib/providers/flight/variflight";
+import { hasAirport } from "@/lib/providers/flight/city-codes";
+import {
+  ARRIVAL_BUFFER_MINUTES, DEPARTURE_BUFFER_MINUTES, FLIGHT_ACCESS_MINUTES,
+  RAIL_ACCESS_MINUTES, chooseIntercity, scheduleByTimeOfDay,
+} from "./intercity";
+import {
   estimateCityMinutes, estimateRailMinutes, estimateTransitCostCents, haversine, pickCityMode, pickRailMode,
 } from "@/lib/geo";
 import {
@@ -40,6 +48,14 @@ import { hasFatal, needsRepair, validateAndFix, type ValidateContext } from "./v
  */
 
 const MAX_POI_PER_CITY = 12;
+
+/**
+ * 低于这个直线距离不查航班：高铁的门到门时间基本都赢，查了纯属浪费配额。
+ * 800km 附近是国内高铁与航空的分水岭（约 3.5 小时高铁 vs 门到门 4.5 小时航空）。
+ */
+const FLIGHT_MIN_METERS = 800_000;
+/** 单次生成最多查几段航班 —— VariFlight 免费额度只有 100 次。 */
+const MAX_FLIGHT_LOOKUPS = 4;
 const STAGES = [
   "resolve_cities", "order_cities", "allocate_days", "fetch_pois",
   "gen_skeleton", "gen_days", "enrich", "fetch_transits",
@@ -88,16 +104,6 @@ function shiftedClock(value: string, deltaMinutes: number): string {
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
 
-function scheduleTrainOptions(trains: DirectTrain[], returnLeg: boolean): DirectTrain[] {
-  const target = returnLeg ? 17 * 60 : 12 * 60;
-  return [...trains].sort((a, b) => {
-    const aTime = clockMinutes(returnLeg ? a.departTime : a.arriveTime);
-    const bTime = clockMinutes(returnLeg ? b.departTime : b.arriveTime);
-    const aScore = Math.abs(aTime - target) + a.durationMinutes * 0.2;
-    const bScore = Math.abs(bTime - target) + b.durationMinutes * 0.2;
-    return aScore - bScore;
-  }).slice(0, 3);
-}
 
 interface RailDayConstraint {
   arriveTrainNumber?: string;
@@ -281,7 +287,7 @@ async function buildPlan(
           toCity: chain[i + 1].name,
           limit: 20,
         });
-        trainsByLeg[i] = scheduleTrainOptions(trains, i === chain.length - 2);
+        trainsByLeg[i] = scheduleByTimeOfDay(trains, i === chain.length - 2, RAIL_ACCESS_MINUTES);
       } catch (error) {
         console.warn(
           `[m48] 12306 lookup failed for leg ${i}:`,
@@ -291,35 +297,84 @@ async function buildPlan(
     }));
   }
 
+  // VariFlight 直飞航班。
+  // ★ 配额只有 100 次，所以只查【铁路明显吃亏】的长距离段：
+  //   FLIGHT_MIN_METERS 以下高铁的门到门时间基本都赢，查了也是白花配额。
+  //   另外每次生成设总量上限。命中缓存不消耗配额。
+  const flightsByLeg: DirectFlight[][] = Array.from({ length: chain.length - 1 }, () => []);
+  let flightLookups = 0;
+  for (let i = 0; i < chain.length - 1; i++) {
+    if (legInfos[i].distanceMeters < FLIGHT_MIN_METERS) continue;
+    if (!hasAirport(chain[i].name) || !hasAirport(chain[i + 1].name)) continue;
+    if (flightLookups >= MAX_FLIGHT_LOOKUPS) break;
+    flightLookups++;
+    try {
+      const found = await searchDirectFlights({
+        date: addDays(request.startDate, legDayIndex[i] - 1),
+        fromCity: chain[i].name,
+        toCity: chain[i + 1].name,
+        limit: 40, // 一次调用即拿全量，时段筛选在本地做，不额外消耗配额
+      });
+      flightsByLeg[i] = scheduleByTimeOfDay(found, i === chain.length - 2, FLIGHT_ACCESS_MINUTES);
+    } catch (error) {
+      console.warn(
+        `[m48] variflight lookup failed for leg ${i}:`,
+        error instanceof Error ? error.message : "unknown error",
+      );
+    }
+  }
+
+  // 逐段决定坐火车还是飞 —— 按门到门时间，不是纯乘坐时长
+  const choiceByLeg = legDayIndex.map((_, i) =>
+    chooseIntercity(
+      trainsByLeg[i][0] ?? null,
+      flightsByLeg[i][0] ?? null,
+      request.travelers.count,
+      request.budgetMode,
+    ),
+  );
+
   const railConstraintsByDay = new Map<number, RailDayConstraint>();
-  trainsByLeg.forEach((trains, i) => {
-    const train = trains[0];
-    if (!train) return;
+  choiceByLeg.forEach((choice, i) => {
+    if (!choice) return;
+    const isFlight = choice.kind === "flight";
+    const vehicle = isFlight ? flightsByLeg[i][0] : trainsByLeg[i][0];
+    if (!vehicle) return;
+
+    const ref = isFlight
+      ? (vehicle as DirectFlight).flightNo
+      : (vehicle as DirectTrain).trainNumber;
     const dayIndex = legDayIndex[i];
     const current = railConstraintsByDay.get(dayIndex) ?? {};
+
     if (i === chain.length - 2) {
       railConstraintsByDay.set(dayIndex, {
         ...current,
-        departTrainNumber: train.trainNumber,
-        departTime: train.departTime,
-        latestActivityEndTime: shiftedClock(train.departTime, -90),
+        departTrainNumber: ref,
+        departTime: vehicle.departTime,
+        latestActivityEndTime: shiftedClock(
+          vehicle.departTime, -DEPARTURE_BUFFER_MINUTES[choice.kind],
+        ),
       });
     } else {
       railConstraintsByDay.set(dayIndex, {
         ...current,
-        arriveTrainNumber: train.trainNumber,
-        arriveTime: train.arriveTime,
-        earliestActivityTime: shiftedClock(train.arriveTime, 60),
+        arriveTrainNumber: ref,
+        arriveTime: vehicle.arriveTime,
+        earliestActivityTime: shiftedClock(
+          vehicle.arriveTime, ARRIVAL_BUFFER_MINUTES[choice.kind],
+        ),
       });
     }
   });
 
-  // 每段的权威时长：有实时车次用车次时长，否则用铁路系数估算。
+  // 每段占用当天多少时间：用门到门时长（含进出站/机场两端），
+  // 没有实时数据时退回铁路系数估算。
   // ★ 不能回落到 legInfos[i].durationMinutes —— 那是按 pickIntercityMode 算的，
   //   长距离会当成航班（600km/h），给一段「高铁」配上飞机时长。
   const legMinutes: number[] = legDayIndex.map((_, i) =>
-    trainsByLeg[i][0]?.durationMinutes
-    ?? estimateRailMinutes(legInfos[i].distanceMeters),
+    choiceByLeg[i]?.doorToDoorMinutes
+    ?? estimateRailMinutes(legInfos[i].distanceMeters) + RAIL_ACCESS_MINUTES,
   );
 
   legDayIndex.forEach((dayIdx, i) => {
@@ -347,7 +402,11 @@ async function buildPlan(
       fromCity: from.name,
       toCity: chain[i + 1].name,
       durationMinutes: legMinutes[i],
-      suggestedMode: "火车（优先采用 12306 实时可售车次）",
+      suggestedMode: choiceByLeg[i]
+        ? (choiceByLeg[i]!.kind === "flight"
+            ? `飞机 ${flightsByLeg[i][0]?.flightNo ?? ""}（门到门含机场两端）`
+            : `火车 ${trainsByLeg[i][0]?.trainNumber ?? ""}（门到门含进出站）`)
+        : "火车（铁路估算）",
     })),
     stayAreaHints: stayHints,
   });
@@ -499,37 +558,47 @@ async function buildPlan(
     const to = chain[i + 1];
     const info = legInfos[i];
     const departDate = addDays(request.startDate, legDayIndex[i] - 1);
-    const liveOptions = trainsByLeg[i]
-      .map((train) => toPricedOption(train, request.travelers.count, request.budgetMode))
-      .filter((option): option is NonNullable<typeof option> => option !== null)
-      .slice(0, 3);
+    const choice = choiceByLeg[i];
 
-    if (liveOptions.length) {
-      const primary = trainsByLeg[i].find(
-        (train) => train.trainNumber === liveOptions[0].providerRef,
-      ) ?? trainsByLeg[i][0];
-      const mode: IntercityMode = /^[GCD]/.test(primary.trainNumber) ? "highspeed_rail" : "train";
+    // 选中的交通方式（火车或飞机）都走同一套 PricedOption 结构
+    const liveOptions = choice?.kind === "flight"
+      ? flightsByLeg[i]
+          .map((f) => toFlightOption(f, request.travelers.count, request.budgetMode))
+          .filter((o): o is NonNullable<typeof o> => o !== null).slice(0, 3)
+      : trainsByLeg[i]
+          .map((t) => toPricedOption(t, request.travelers.count, request.budgetMode))
+          .filter((o): o is NonNullable<typeof o> => o !== null).slice(0, 3);
+
+    if (choice && liveOptions.length) {
+      const isFlight = choice.kind === "flight";
+      const primary = isFlight ? flightsByLeg[i][0] : trainsByLeg[i][0];
       return {
         legIndex: i,
         fromCity: from.name,
         toCity: to.name,
         departDate,
-        mode,
-        durationMinutes: primary.durationMinutes,
+        mode: choice.mode,
+        // 门到门时长：含进出站或机场两端耗时，日程据此留出时间
+        durationMinutes: choice.doorToDoorMinutes,
         distanceMeters: info.distanceMeters,
-        occupiesDayIndex: primary.durationMinutes >= 120 ? legDayIndex[i] : null,
+        occupiesDayIndex: choice.doorToDoorMinutes >= 120 ? legDayIndex[i] : null,
         options: liveOptions,
         price: {
           label: `${from.name} → ${to.name}（${liveOptions[0].providerRef} ${liveOptions[0].seatName}，${request.travelers.count} 人）`,
           amount: liveOptions[0].amount,
           sourceType: "live",
-          provider: "12306-mcp",
+          provider: isFlight ? "variflight" : "12306-mcp",
           fetchedAt: liveOptions[0].fetchedAt,
           refType: "leg",
           refId: String(i),
         },
-        note: "12306 余票会实时变化，请在购票前再次确认。",
-      };
+        note: isFlight
+          ? `选择航班：${choice.reason}。票价与余座实时变化，出票前请再次确认；`
+            + `已按机场两端 ${FLIGHT_ACCESS_MINUTES} 分钟预留时间。`
+          : `选择火车：${choice.reason}。12306 余票会实时变化，请在购票前再次确认。`,
+        // 纯乘坐时长（不含两端），供 UI 需要时展示
+        vehicleMinutes: primary.durationMinutes,
+      } satisfies IntercityLeg;
     }
 
     const mode: IntercityMode = pickRailMode(info.distanceMeters);
@@ -704,18 +773,29 @@ async function buildPlan(
       fetchedAt: nowIso(), coverage: `${modelPlan.modelId}${modelPlan.thinking ? "（思考模式）" : ""}`,
     },
   ];
-  const liveRailLegs = intercityLegs.filter((leg) => leg.price.sourceType === "live").length;
-  const estimatedRailLegs = intercityLegs.length - liveRailLegs;
+  const liveRailLegs = intercityLegs.filter(
+    (leg) => leg.price.sourceType === "live" && leg.price.provider === "12306-mcp",
+  ).length;
+  const liveFlightLegs = intercityLegs.filter(
+    (leg) => leg.price.sourceType === "live" && leg.price.provider === "variflight",
+  ).length;
+  const estimatedLegs = intercityLegs.length - liveRailLegs - liveFlightLegs;
   if (liveRailLegs > 0) {
     provenance.push({
       domain: "rail", provider: "12306-mcp", sourceType: "live",
       fetchedAt: nowIso(), coverage: `${liveRailLegs} 段实时直达车次与余票`,
     });
   }
-  if (estimatedRailLegs > 0) {
+  if (liveFlightLegs > 0) {
+    provenance.push({
+      domain: "flight", provider: "variflight", sourceType: "live",
+      fetchedAt: nowIso(), coverage: `${liveFlightLegs} 段实时直飞航班与舱位价格`,
+    });
+  }
+  if (estimatedLegs > 0) {
     provenance.push({
       domain: "rail", provider: "estimate", sourceType: "estimate",
-      fetchedAt: nowIso(), coverage: `${estimatedRailLegs} 段铁路兜底估算`,
+      fetchedAt: nowIso(), coverage: `${estimatedLegs} 段铁路兜底估算`,
     });
   }
   if (!isLivePlaceData()) {

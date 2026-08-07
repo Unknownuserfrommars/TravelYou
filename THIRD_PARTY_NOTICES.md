@@ -1,5 +1,16 @@
 # Third-party notices
 
+## @variflight-ai/variflight-mcp
+
+The request contract used in `src/lib/providers/flight/variflight.ts`
+(`POST https://mcp.variflight.com/api/v1/mcp/data`, the `X-VARIFLIGHT-KEY`
+header, and the `getFlightPriceByCities` endpoint shape) follows the official
+[@variflight-ai/variflight-mcp](https://www.npmjs.com/package/@variflight-ai/variflight-mcp)
+server by Variflight (https://mcp.variflight.com).
+
+Flight schedules, fares and seat availability are served by Variflight and
+remain subject to their terms. Licensed ISC.
+
 ## Joooook/12306-mcp
 
 The station-directory, ticket-query, seat-fare, and availability normalization

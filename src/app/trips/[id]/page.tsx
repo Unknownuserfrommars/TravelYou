@@ -14,6 +14,13 @@ const SOURCE_LABEL: Record<string, string> = {
 const TRANSIT_LABEL: Record<string, string> = {
   walking: "步行", transit: "公交/地铁", driving: "驾车", taxi: "打车",
 };
+const INTERCITY_MODE_LABEL: Record<string, string> = {
+  highspeed_rail: "高铁", train: "火车", flight: "飞机", bus: "长途汽车", car: "自驾",
+};
+
+function hoursText(minutes: number): string {
+  return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
+}
 
 const yuan = (cents: number) => `¥${Math.round(cents / 100).toLocaleString("zh-CN")}`;
 function amountText(a: BudgetAmount): string {
@@ -56,11 +63,12 @@ export default function TripDetail({ params }: { params: Promise<{ id: string }>
     lines.push(`${plan.summary.startDate} → ${plan.summary.endDate}（${plan.summary.totalDays} 天），`
       + `${plan.summary.travelers.count} 人，预算 ${yuan(plan.summary.totalBudgetCents)}，`
       + `预计 ${yuan(plan.summary.estimatedTotalCents)}`, "");
-    lines.push("## 跨城火车");
+    lines.push("## 跨城交通");
     for (const leg of plan.intercityLegs) {
       const option = leg.options[0];
       lines.push(
         `- ${leg.departDate} ${leg.fromCity} → ${leg.toCity}`
+        + `（${INTERCITY_MODE_LABEL[leg.mode] ?? leg.mode}）`
         + (option?.providerRef
           ? `：${option.providerRef} ${option.departTime}–${option.arriveTime} ${option.seatName ?? ""} ${amountText(option.amount)}`
           : `：铁路估算 ${amountText(leg.price.amount)}`),
@@ -159,12 +167,19 @@ export default function TripDetail({ params }: { params: Promise<{ id: string }>
           {plan.intercityLegs.map((leg) => (
             <div key={leg.legIndex} className="border-b pb-3 last:border-0 last:pb-0"
               style={{ borderColor: "var(--border)" }}>
-              <div className="flex flex-wrap justify-between gap-2">
-                <strong>{leg.fromCity} → {leg.toCity}</strong>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <strong>
+                  {leg.fromCity} → {leg.toCity}
+                  <span className="ml-2 rounded px-1.5 py-0.5 text-xs font-normal"
+                    style={{ background: "var(--border)" }}>
+                    {INTERCITY_MODE_LABEL[leg.mode] ?? leg.mode}
+                  </span>
+                </strong>
                 <span>{amountText(leg.price.amount)}</span>
               </div>
               <p className="muted text-xs">
-                {leg.departDate} · 约 {Math.floor(leg.durationMinutes / 60)} 小时 {leg.durationMinutes % 60} 分
+                {leg.departDate} · 门到门约 {hoursText(leg.durationMinutes)}
+                {leg.vehicleMinutes && `（${leg.mode === "flight" ? "飞行" : "乘坐"} ${hoursText(leg.vehicleMinutes)}）`}
                 · {SOURCE_LABEL[leg.price.sourceType]}
               </p>
               {leg.options.some((option) => option.providerRef) && (
@@ -182,7 +197,9 @@ export default function TripDetail({ params }: { params: Promise<{ id: string }>
               {leg.note && <p className="mt-1 text-xs text-amber-500">{leg.note}</p>}
               {leg.options[0]?.bookingUrl && (
                 <a className="no-print text-xs underline" href={leg.options[0].bookingUrl}
-                  target="_blank" rel="noreferrer">前往 12306 确认并购票 →</a>
+                  target="_blank" rel="noreferrer">
+                  {leg.mode === "flight" ? "前往航司/购票平台确认并出票 →" : "前往 12306 确认并购票 →"}
+                </a>
               )}
             </div>
           ))}

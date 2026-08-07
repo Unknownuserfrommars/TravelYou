@@ -119,7 +119,10 @@ export const zIntercityLeg = z.object({
   toCity: z.string(),
   departDate: zDate,
   mode: zIntercityMode,
+  /** 门到门时长：含进出站或机场两端耗时。日程按这个留时间。 */
   durationMinutes: z.number().int().min(0),
+  /** 纯乘坐时长（车次/航班本身），不含两端。仅供展示。 */
+  vehicleMinutes: z.number().int().min(0).optional(),
   distanceMeters: z.number().int().nullable(),
   occupiesDayIndex: z.number().int().nullable(),
   options: z.array(zPricedOption).max(3),
@@ -328,6 +331,8 @@ export type SkeletonDraft = z.infer<typeof zSkeletonDraft>;
 export type DraftDay = z.infer<typeof zDraftDay>;
 export type DraftActivity = z.infer<typeof zDraftActivity>;
 export type SourceType = z.infer<typeof zSourceType>;
+export type IntercityMode = z.infer<typeof zIntercityMode>;
+export type TransitMode = z.infer<typeof zTransitMode>;
 export type CityTier = z.infer<typeof zCityTier>;
 export type Pace = z.infer<typeof zPace>;
 export type BudgetModeT = z.infer<typeof zBudgetMode>;

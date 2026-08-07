@@ -78,13 +78,23 @@ if (job.itinerary_id) {
   const tp = JSON.parse(it.trip_plan);
   console.log(`\n《${tp.summary.title}》`);
   console.log(`预计 ¥${(tp.summary.estimatedTotalCents / 100).toFixed(0)} / 预算 ¥${(tp.summary.totalBudgetCents / 100).toFixed(0)}`);
-  console.log("\n跨城火车:");
+  // 火车与飞机的两端耗时不同，时间窗断言必须按实际方式取缓冲
+  const ARRIVAL_BUFFER = { rail: 60, flight: 120 };
+  const DEPARTURE_BUFFER = { rail: 90, flight: 180 };
+
+  console.log("\n跨城交通:");
   for (const [index, leg] of tp.intercityLegs.entries()) {
-    if (!['highspeed_rail', 'train'].includes(leg.mode)) {
-      throw new Error(`烟雾测试发现非铁路交通: ${leg.mode}`);
+    if (!['highspeed_rail', 'train', 'flight'].includes(leg.mode)) {
+      throw new Error(`烟雾测试发现意外的交通方式: ${leg.mode}`);
     }
+    const kind = leg.mode === 'flight' ? 'flight' : 'rail';
     const option = leg.options[0];
-    console.log(`  ${leg.fromCity} → ${leg.toCity}: ${option?.providerRef ?? "铁路估算"} ${option?.departTime ?? ""}–${option?.arriveTime ?? ""}`);
+    const vehicle = leg.vehicleMinutes ? `乘坐${leg.vehicleMinutes}分/` : "";
+    console.log(
+      `  ${leg.fromCity} → ${leg.toCity} [${leg.mode}]: ${option?.providerRef ?? "估算"}`
+      + ` ${option?.departTime ?? ""}–${option?.arriveTime ?? ""}`
+      + ` (${vehicle}门到门${leg.durationMinutes}分)`,
+    );
     if (!option?.providerRef) continue;
     const isReturn = index === tp.intercityLegs.length - 1;
     const day = tp.days.find((candidate) =>
@@ -92,15 +102,15 @@ if (job.itinerary_id) {
       && candidate.cityName === (isReturn ? leg.fromCity : leg.toCity));
     if (!day) continue;
     if (!isReturn && option.arriveTime) {
-      const earliest = clockMinutes(option.arriveTime) + 60;
+      const earliest = clockMinutes(option.arriveTime) + ARRIVAL_BUFFER[kind];
       if (day.activities.some((activity) => clockMinutes(activity.startTime) < earliest)) {
-        throw new Error(`烟雾测试发现活动早于 ${option.providerRef} 到站时窗`);
+        throw new Error(`烟雾测试发现活动早于 ${option.providerRef} 到达时窗（${kind}）`);
       }
     }
     if (isReturn && option.departTime) {
-      const latest = clockMinutes(option.departTime) - 90;
+      const latest = clockMinutes(option.departTime) - DEPARTURE_BUFFER[kind];
       if (day.activities.some((activity) => clockMinutes(activity.startTime) + activity.durationMinutes > latest)) {
-        throw new Error(`烟雾测试发现活动晚于 ${option.providerRef} 发车时窗`);
+        throw new Error(`烟雾测试发现活动晚于 ${option.providerRef} 出发时窗（${kind}）`);
       }
     }
   }
