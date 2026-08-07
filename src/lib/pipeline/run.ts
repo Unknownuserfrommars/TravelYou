@@ -1,0 +1,608 @@
+import { get, nowIso, run, tx, uuid } from "@/lib/db";
+import { AppError, WARNINGS } from "@/lib/errors";
+import { releaseCredits, settleCredits } from "@/lib/credits/ledger";
+import {
+  getPlaceProvider, isLivePlaceData,
+  type CityLocation, type RouteInfo, type VerifiedPlace,
+} from "@/lib/providers/place";
+import {
+  callJson, estimateCostUsd, type ModelPlanConfig, type ModelUsage,
+} from "@/lib/providers/model/deepseek";
+import {
+  estimateIntercityOption, estimateIntercityPrice, modeLabel, warningCodeFor,
+  type IntercityMode,
+} from "@/lib/providers/pricing/estimate";
+import {
+  estimateCityMinutes, estimateTransitCostCents, haversine, pickCityMode, pickIntercityMode,
+} from "@/lib/geo";
+import {
+  addDays, daysBetween, zSkeletonDraft, zDraftDay,
+  type CitySegment, type DayPlan, type IntercityLeg, type PlanWarning,
+  type StayRecommendation, type TripPlan, type TripRequest, type DataProvenance,
+} from "@/lib/types/trip";
+import { allocateDays } from "./day-allocation";
+import { isRouteFeasible } from "./city-order";
+import { buildDayPrompt, buildSkeletonPrompt, SYSTEM_DAYS, SYSTEM_SKELETON } from "./prompts";
+import { computeBudget, roomsFor } from "./rebudget";
+import { hasFatal, needsRepair, validateAndFix, type ValidateContext } from "./validate";
+
+/**
+ * 生成管线（规格书 §7）。
+ *
+ * 本地版用进程内异步函数代替 Cloudflare Workflow：stage 写库、前端轮询。
+ * 步骤划分与规格书一致，便于将来平移到 Workflows。
+ *
+ * ★ Credits 冻结在本函数【之前】的事务里已完成（见 api/generations）。
+ *   本函数只负责生成与终态结算/释放，避免冻结泄漏。
+ */
+
+const MAX_POI_PER_CITY = 12;
+const STAGES = [
+  "resolve_cities", "order_cities", "allocate_days", "fetch_pois",
+  "gen_skeleton", "gen_days", "enrich", "fetch_transits",
+  "validate", "repair", "compute_budget", "persist",
+] as const;
+
+function setStage(jobId: string, stage: (typeof STAGES)[number]) {
+  const progress = Math.round(((STAGES.indexOf(stage) + 1) / STAGES.length) * 100);
+  run("update generation_jobs set stage = ?, progress = ? where id = ?", stage, progress, jobId);
+}
+
+interface JobRow {
+  id: string;
+  user_id: string;
+  quoted_credits: number;
+  model_plan_id: string;
+  model_id: string;
+  trip_request: string;
+}
+
+interface PlanRow {
+  model_id: string;
+  thinking: number;
+  config: string;
+}
+
+const usageAccumulator = (): ModelUsage & { costUsd: number } => ({
+  inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cachedInputTokens: 0, costUsd: 0,
+});
+
+function accumulate(acc: ReturnType<typeof usageAccumulator>, usage: ModelUsage, modelId: string) {
+  acc.inputTokens += usage.inputTokens;
+  acc.outputTokens += usage.outputTokens;
+  acc.reasoningTokens = (acc.reasoningTokens ?? 0) + (usage.reasoningTokens ?? 0);
+  acc.cachedInputTokens = (acc.cachedInputTokens ?? 0) + (usage.cachedInputTokens ?? 0);
+  acc.costUsd += estimateCostUsd(modelId, usage);
+}
+
+/** 入口。由 POST /api/generations 以 fire-and-forget 方式调用。 */
+export async function runGeneration(jobId: string): Promise<void> {
+  const job = get<JobRow>("select * from generation_jobs where id = ?", jobId);
+  if (!job) return;
+
+  run(
+    "update generation_jobs set status = 'running', started_at = ? where id = ? and status = 'queued'",
+    nowIso(), jobId,
+  );
+
+  const usage = usageAccumulator();
+  try {
+    const request = JSON.parse(job.trip_request) as TripRequest;
+    const planRow = get<PlanRow>("select model_id, thinking, config from model_plans where id = ?", job.model_plan_id);
+    if (!planRow) throw new AppError("E-QUOTE-003");
+
+    const cfg = JSON.parse(planRow.config) as { timeoutMs?: number; maxTokens?: number };
+    const modelPlan: ModelPlanConfig = {
+      modelId: planRow.model_id,
+      thinking: planRow.thinking === 1,
+      timeoutMs: cfg.timeoutMs ?? 120_000,
+      maxTokens: cfg.maxTokens ?? 8000,
+    };
+
+    const plan = await buildPlan(jobId, request, modelPlan, job.model_plan_id, usage);
+
+    // 终态：写行程 + 结算 Credits + 更新任务，必须是一个原子块
+    // （否则会出现"有行程但没扣费"或反之）
+    const itineraryId = uuid();
+    const ts = nowIso();
+    tx(() => {
+      run(
+        `insert into itineraries
+           (id, user_id, generation_job_id, trip_request, trip_plan, budget_mode, created_at, updated_at)
+         values (?,?,?,?,?,?,?,?)`,
+        itineraryId, job.user_id, jobId, job.trip_request,
+        JSON.stringify(plan), plan.summary.budgetMode, ts, ts,
+      );
+      settleCredits(job.user_id, jobId, job.quoted_credits);
+      run(
+        `update generation_jobs
+            set status='succeeded', stage='persist', progress=100, itinerary_id=?, finished_at=?,
+                input_tokens=?, output_tokens=?, reasoning_tokens=?, cached_input_tokens=?, provider_cost_usd=?
+          where id = ?`,
+        itineraryId, ts, usage.inputTokens, usage.outputTokens,
+        usage.reasoningTokens, usage.cachedInputTokens, usage.costUsd, jobId,
+      );
+    });
+  } catch (err) {
+    const code = err instanceof AppError ? err.code : "E-INTERNAL-001";
+    console.error(`[m48] generation ${jobId} failed: ${code}`,
+      err instanceof Error ? err.message : err);
+
+    // 失败即释放冻结（规格书 §7.2）。释放是幂等的。
+    // 任何失败原因都退回——错误码表里的 refund 标记只用于向用户展示文案。
+    releaseCredits(job.user_id, jobId, job.quoted_credits);
+    run(
+      `update generation_jobs
+          set status='failed', error_code=?, finished_at=?,
+              input_tokens=?, output_tokens=?, reasoning_tokens=?, cached_input_tokens=?, provider_cost_usd=?
+        where id = ?`,
+      code, nowIso(), usage.inputTokens, usage.outputTokens,
+      usage.reasoningTokens, usage.cachedInputTokens, usage.costUsd, jobId,
+    );
+  }
+}
+
+async function buildPlan(
+  jobId: string,
+  request: TripRequest,
+  modelPlan: ModelPlanConfig,
+  modelPlanId: string,
+  usage: ReturnType<typeof usageAccumulator>,
+): Promise<TripPlan> {
+  const provider = getPlaceProvider();
+  const totalDays = daysBetween(request.startDate, request.endDate);
+  const warnings: PlanWarning[] = [];
+
+  // ── Step 1: resolve_cities ──
+  setStage(jobId, "resolve_cities");
+  const ordered = [...request.cities].sort((a, b) => a.order - b.order);
+  const originLoc = await provider.geocodeCity(request.originCity);
+  const returnLoc = await provider.geocodeCity(request.returnCity);
+  const cityLocs: CityLocation[] = [];
+  for (const c of ordered) cityLocs.push(await provider.geocodeCity(c.name));
+
+  // ── Step 2: order_cities（用户顺序为准，此处只算段时长）──
+  setStage(jobId, "order_cities");
+  const chain = [originLoc, ...cityLocs, returnLoc];
+  const legInfos: RouteInfo[] = [];
+  for (let i = 0; i < chain.length - 1; i++) {
+    legInfos.push(await provider.getIntercityRoute(chain[i].location, chain[i + 1].location));
+  }
+  const totalIntercityMinutes = legInfos.reduce((s, l) => s + l.durationMinutes, 0);
+  if (!isRouteFeasible(totalIntercityMinutes, totalDays)) {
+    warnings.push({
+      code: "W-ROUTE-INFEASIBLE", severity: "warn",
+      message: WARNINGS["W-ROUTE-INFEASIBLE"], refType: null, refId: null,
+    });
+  }
+
+  // ── Step 4: fetch_pois（先取 POI，天数分配需要 POI 数量）──
+  setStage(jobId, "fetch_pois");
+  const poiByCity = new Map<string, VerifiedPlace[]>();
+  for (const loc of cityLocs) {
+    const pois = await provider.searchPois(loc, request.interests, MAX_POI_PER_CITY);
+    if (pois.length < 2) throw new AppError("E-PLACE-002", loc.name);
+    poiByCity.set(loc.name, pois);
+  }
+
+  // ── Step 3: allocate_days ──
+  setStage(jobId, "allocate_days");
+  const wanted = new Set(request.interests);
+  const alloc = allocateDays(
+    cityLocs.map((loc) => {
+      const pois = poiByCity.get(loc.name)!;
+      const matched = pois.filter((p) => p.tags.some((t) => wanted.has(t))).length;
+      return {
+        cityName: loc.name,
+        tier: loc.tier,
+        poiCount: pois.length,
+        interestMatchRatio: pois.length ? matched / pois.length : 0,
+      };
+    }),
+    totalDays,
+    legInfos.map((l) => l.durationMinutes),
+  );
+
+  // 逐城分配具体日期
+  let cursor = 1;
+  const citySegments: CitySegment[] = cityLocs.map((loc, i) => {
+    const count = alloc.dayCounts[i];
+    const dayIndexes = Array.from({ length: count }, (_, k) => cursor + k);
+    cursor += count;
+    const arriveDate = addDays(request.startDate, dayIndexes[0] - 1);
+    const departDate = addDays(request.startDate, dayIndexes[dayIndexes.length - 1] - 1);
+    return {
+      index: i,
+      cityName: loc.name,
+      adcode: loc.adcode,
+      location: loc.location,
+      cityTier: loc.tier,
+      arriveDate,
+      departDate,
+      nights: i === cityLocs.length - 1 ? Math.max(0, count - 1) : count,
+      dayIndexes,
+    };
+  });
+
+  // 每段城际交通落在哪一天：leg 0 在第 1 天出发，中间段在目的城的首日出发，
+  // 末段在最后一天返程。这些日期要少排活动（见 buildDayPrompt / V-DAY-03）。
+  const legDayIndex: number[] = chain.slice(0, -1).map((_, i) => {
+    if (i === 0) return 1;
+    if (i === chain.length - 2) return totalDays;
+    return citySegments[i]?.dayIndexes[0] ?? 1;
+  });
+  const travelMinutesByDay = new Map<number, number>();
+  legDayIndex.forEach((dayIdx, i) => {
+    if (legInfos[i].durationMinutes >= 120) {
+      travelMinutesByDay.set(dayIdx, (travelMinutesByDay.get(dayIdx) ?? 0) + legInfos[i].durationMinutes);
+    }
+  });
+
+  // ── Step 5: gen_skeleton ──
+  setStage(jobId, "gen_skeleton");
+  const stayHints = cityLocs.map((loc) => ({
+    cityName: loc.name,
+    areas: provider.stayAreas(loc).map((a) => a.name),
+  }));
+  const skeletonPrompt = buildSkeletonPrompt({
+    request,
+    totalDays,
+    orderedCities: citySegments.map((s) => ({
+      cityName: s.cityName,
+      dayCount: s.dayIndexes.length,
+      nights: s.nights,
+      poiHighlights: (poiByCity.get(s.cityName) ?? []).slice(0, 5).map((p) => p.name),
+    })),
+    legs: chain.slice(0, -1).map((from, i) => ({
+      fromCity: from.name,
+      toCity: chain[i + 1].name,
+      durationMinutes: legInfos[i].durationMinutes,
+      suggestedMode: modeLabel(pickIntercityMode(legInfos[i].distanceMeters)),
+    })),
+    stayAreaHints: stayHints,
+  });
+
+  const skeletonRes = await callJson(modelPlan, SYSTEM_SKELETON, skeletonPrompt);
+  accumulate(usage, skeletonRes.usage, modelPlan.modelId);
+  const skeleton = zSkeletonDraft.safeParse(skeletonRes.data);
+  const themes = new Map<number, string>();
+  const stayAreas = new Map<string, { areaName: string; areaReason: string }>();
+  if (skeleton.success) {
+    for (const t of skeleton.data.dayThemes) themes.set(t.dayIndex, t.theme);
+    for (const s of skeleton.data.stays) {
+      stayAreas.set(s.cityName, { areaName: s.areaName, areaReason: s.areaReason });
+    }
+  }
+  const title = skeleton.success
+    ? skeleton.data.title
+    : `${citySegments.map((s) => s.cityName).join("—")} ${totalDays} 日行程`;
+
+  // ── Step 6: gen_days（按城市分批）──
+  setStage(jobId, "gen_days");
+  const days: DayPlan[] = [];
+  for (const seg of citySegments) {
+    const candidates = poiByCity.get(seg.cityName)!;
+    // 距市中心的距离让模型能把同一天的景点聚在一起，避免出现
+    // "八达岭长城 + 颐和园" 这类单程两小时的组合
+    const distanceFromCenterKm = new Map(
+      candidates.map((c) => [c.poiId, haversine(seg.location, c.location) / 1000]),
+    );
+    const dayPrompt = buildDayPrompt({
+      request,
+      cityName: seg.cityName,
+      distanceFromCenterKm,
+      dayEntries: seg.dayIndexes.map((di) => ({
+        dayIndex: di,
+        date: addDays(request.startDate, di - 1),
+        theme: themes.get(di) ?? null,
+        travelMinutes: travelMinutesByDay.get(di) ?? 0,
+      })),
+      candidates,
+    });
+    const res = await callJson(modelPlan, SYSTEM_DAYS, dayPrompt);
+    accumulate(usage, res.usage, modelPlan.modelId);
+
+    const raw = (res.data as { days?: unknown[] }).days ?? [];
+    for (const entry of raw) {
+      const parsed = zDraftDay.safeParse(entry);
+      if (!parsed.success) continue;
+      const d = parsed.data;
+      if (!seg.dayIndexes.includes(d.dayIndex)) continue;
+      days.push({
+        dayIndex: d.dayIndex,
+        date: addDays(request.startDate, d.dayIndex - 1),
+        cityName: seg.cityName,
+        theme: d.theme,
+        activities: d.activities.map((a) => ({
+          ...a,
+          location: { lng: 0, lat: 0 }, // enrich 阶段回填
+          address: "",
+          amapUri: "",
+        })),
+        transits: [],
+        dailyTotalMinutes: 0,
+        dailyCostCents: 0,
+        notes: d.notes.slice(0, 3),
+      });
+    }
+  }
+  if (!days.length) throw new AppError("E-MODEL-003", "no days produced");
+
+  // ── Step 7: enrich（服务端回填坐标/地址/链接，覆盖模型给的任何值）──
+  setStage(jobId, "enrich");
+  const poiIndex = new Map<string, VerifiedPlace>();
+  for (const list of poiByCity.values()) for (const p of list) poiIndex.set(p.poiId, p);
+
+  for (const day of days) {
+    day.activities = day.activities.filter((a) => poiIndex.has(a.poiId));
+    for (const a of day.activities) {
+      const poi = poiIndex.get(a.poiId)!;
+      a.name = poi.name;
+      a.category = poi.category || a.category;
+      a.location = poi.location;
+      a.address = poi.address;
+      a.amapUri = `https://uri.amap.com/marker?position=${poi.location.lng},${poi.location.lat}&name=${encodeURIComponent(poi.name)}`;
+      if (poi.ticketCents > 0) a.ticketCents = poi.ticketCents;
+    }
+  }
+
+  // ── Step 8: fetch_transits ──
+  setStage(jobId, "fetch_transits");
+  for (const day of days) {
+    day.transits = [];
+    for (let i = 0; i < day.activities.length - 1; i++) {
+      const from = day.activities[i].location;
+      const to = day.activities[i + 1].location;
+      const meters = haversine(from, to);
+      const mode = pickCityMode(meters, request.budgetMode);
+      let durationMinutes: number;
+      let distanceMeters = meters;
+      let sourceType: "live" | "estimate" = "estimate";
+      let routeProvider = "estimate";
+      let fetchedAt = nowIso();
+      try {
+        const info = await provider.getCityRoute(from, to, mode);
+        durationMinutes = info.durationMinutes;
+        distanceMeters = info.distanceMeters;
+        sourceType = info.sourceType === "live" ? "live" : "estimate";
+        routeProvider = info.provider;
+        fetchedAt = info.fetchedAt;
+      } catch {
+        durationMinutes = estimateCityMinutes(mode, meters);
+      }
+      day.transits.push({
+        fromOrder: day.activities[i].order,
+        toOrder: day.activities[i + 1].order,
+        mode,
+        durationMinutes,
+        distanceMeters,
+        costCents: estimateTransitCostCents(mode, distanceMeters, request.travelers.count),
+        sourceType,
+        provider: routeProvider,
+        fetchedAt,
+      });
+    }
+  }
+
+  // ── 跨城交通条目 ──
+  const intercityLegs: IntercityLeg[] = chain.slice(0, -1).map((from, i) => {
+    const to = chain[i + 1];
+    const info = legInfos[i];
+    const mode = pickIntercityMode(info.distanceMeters) as IntercityMode;
+    const departDate = addDays(request.startDate, legDayIndex[i] - 1);
+    const amount = estimateIntercityPrice(mode, info.distanceMeters, request.travelers.count);
+    const code = warningCodeFor(mode);
+    if (!warnings.some((w) => w.code === code)) {
+      warnings.push({
+        code, severity: "info",
+        message: WARNINGS[code as keyof typeof WARNINGS] ?? "价格为估算值",
+        refType: "leg", refId: String(i),
+      });
+    }
+    return {
+      legIndex: i,
+      fromCity: from.name,
+      toCity: to.name,
+      departDate,
+      mode,
+      durationMinutes: info.durationMinutes,
+      distanceMeters: info.distanceMeters,
+      occupiesDayIndex: info.durationMinutes >= 120 ? legDayIndex[i] : null,
+      options: [
+        estimateIntercityOption(mode, info.distanceMeters, request.travelers.count,
+          from.name, to.name, departDate),
+      ],
+      price: {
+        label: `${from.name} → ${to.name}（${modeLabel(mode)}，${request.travelers.count} 人）`,
+        amount,
+        sourceType: "estimate",
+        provider: "estimate",
+        fetchedAt: nowIso(),
+        refType: "leg",
+        refId: String(i),
+      },
+      note: mode === "highspeed_rail" || mode === "train" ? "请前往 12306 复核实际票价与余票" : null,
+    };
+  });
+
+  // ── 住宿建议 ──
+  const stays: StayRecommendation[] = citySegments
+    .filter((s) => s.nights > 0)
+    .map((s) => {
+      const hint = stayAreas.get(s.cityName);
+      const fallback = provider.stayAreas({ name: s.cityName, adcode: s.adcode, tier: s.cityTier, location: s.location })[0];
+      return {
+        cityName: s.cityName,
+        areaName: hint?.areaName ?? fallback?.name ?? `${s.cityName}市中心`,
+        areaReason: hint?.areaReason ?? fallback?.reason ?? "交通便利，便于往返各景点",
+        checkInDate: s.arriveDate,
+        checkOutDate: addDays(s.departDate, 1),
+        nights: s.nights,
+        rooms: roomsFor(request.travelers.count),
+        nightlyAmount: { kind: "range" as const, minCents: 0, maxCents: 0 }, // computeBudget 覆盖
+        candidates: [],
+        filters: { starRange: null, keywords: [] },
+      };
+    });
+
+  // ── 组装 ──
+  let plan: TripPlan = {
+    schemaVersion: "2.0",
+    summary: {
+      title: title.slice(0, 60),
+      originCity: request.originCity,
+      returnCity: request.returnCity,
+      startDate: request.startDate,
+      endDate: request.endDate,
+      totalDays,
+      travelers: request.travelers,
+      pace: request.pace,
+      budgetMode: request.budgetMode,
+      totalBudgetCents: request.totalBudget.amountCents,
+      estimatedTotalCents: 0,
+      modelPlanId,
+      generatedAt: nowIso(),
+    },
+    citySegments,
+    intercityLegs,
+    days: days.sort((a, b) => a.dayIndex - b.dayIndex),
+    stays,
+    budget: emptyBudget(request.totalBudget.amountCents),
+    warnings,
+    provenance: [],
+  };
+  // 预算在 compute_budget 阶段统一由服务端求和，这里先放空壳占位
+  plan.budget = computeBudget(plan, request.budgetMode);
+
+  // ── Step 9/10: validate + repair ──
+  setStage(jobId, "validate");
+  const ctx: ValidateContext = {
+    candidateIds: new Set(poiIndex.keys()),
+    pace: request.pace,
+    totalDays,
+    startDate: request.startDate,
+    cityNames: citySegments.map((s) => s.cityName),
+    travelDayIndexes: new Set(travelMinutesByDay.keys()),
+  };
+  let result = validateAndFix(plan, ctx);
+  plan = result.plan;
+
+  if (hasFatal(result.violations)) {
+    throw new AppError("E-VALIDATE-001", result.violations.filter((v) => v.action === "fail")[0]?.message);
+  }
+  if (needsRepair(result.violations)) {
+    setStage(jobId, "repair");
+    // 修复配额：最多 2 次。本地版采用确定性收敛策略——按违规提示裁剪超时安排，
+    // 不再回灌模型，避免重复付费；仍不通过则失败退款。
+    for (let attempt = 0; attempt < 2 && needsRepair(result.violations); attempt++) {
+      trimOverlongDays(plan, result.violations);
+      result = validateAndFix(plan, ctx);
+      plan = result.plan;
+      if (hasFatal(result.violations)) {
+        throw new AppError("E-VALIDATE-001", "repair produced fatal violation");
+      }
+    }
+    if (needsRepair(result.violations)) {
+      const remaining = result.violations.filter((v) => v.action === "model_repair");
+      // POI 不合法属于硬失败；其余仅降级为警告
+      if (remaining.some((v) => v.rule === "V-POI-01")) {
+        throw new AppError("E-VALIDATE-001", remaining[0].message);
+      }
+      for (const v of remaining.slice(0, 3)) {
+        plan.warnings.push({
+          code: "W-PACE-HEAVY", severity: "warn", message: v.message,
+          refType: v.dayIndex ? "day" : null, refId: v.dayIndex ? String(v.dayIndex) : null,
+        });
+      }
+    }
+  }
+
+  // ── Step 11: compute_budget（服务端权威求和）──
+  setStage(jobId, "compute_budget");
+  plan.budget = computeBudget(plan, request.budgetMode);
+  plan.summary.estimatedTotalCents = plan.budget.estimatedTotalCents;
+  for (const day of plan.days) {
+    day.dailyCostCents =
+      day.transits.reduce((s, t) => s + t.costCents, 0) +
+      day.activities.reduce((s, a) => s + a.ticketCents * request.travelers.count, 0);
+  }
+  for (const stay of plan.stays) {
+    const item = plan.budget.categories.accommodation.items.find((i) => i.refId === stay.cityName);
+    if (item && item.amount.kind === "range" && stay.nights > 0) {
+      const rooms = stay.rooms * stay.nights;
+      stay.nightlyAmount = {
+        kind: "range",
+        minCents: Math.round(item.amount.minCents / rooms),
+        maxCents: Math.round(item.amount.maxCents / rooms),
+      };
+    }
+  }
+  if (plan.budget.gapCents < 0 && !plan.warnings.some((w) => w.code === "W-BUDGET-OVER")) {
+    plan.warnings.push({
+      code: "W-BUDGET-OVER", severity: "warn",
+      message: `预计花费超出预算 ¥${Math.round(-plan.budget.gapCents / 100)}`,
+      refType: null, refId: null,
+    });
+  }
+
+  // ── provenance ──
+  const poiTotal = [...poiByCity.values()].reduce((s, l) => s + l.length, 0);
+  const provenance: DataProvenance[] = [
+    {
+      domain: "place",
+      provider: provider.id,
+      sourceType: isLivePlaceData() ? "live" : "seed",
+      fetchedAt: nowIso(),
+      coverage: `${citySegments.length} 座城市的 ${poiTotal} 个 POI`,
+    },
+    {
+      domain: "model", provider: "deepseek", sourceType: "live",
+      fetchedAt: nowIso(), coverage: `${modelPlan.modelId}${modelPlan.thinking ? "（思考模式）" : ""}`,
+    },
+  ];
+  if (!isLivePlaceData()) {
+    plan.warnings.unshift({
+      code: "W-POI-SEED", severity: "info",
+      message: WARNINGS["W-POI-SEED"], refType: null, refId: null,
+    });
+  }
+  plan.provenance = provenance;
+
+  setStage(jobId, "persist");
+  return plan;
+}
+
+/** 空预算壳子，供组装期占位；真实数值由 computeBudget 填充。 */
+function emptyBudget(totalBudgetCents: number): TripPlan["budget"] {
+  const empty = { items: [], subtotalCents: 0, subtotalMinCents: 0, subtotalMaxCents: 0 };
+  return {
+    currency: "CNY",
+    totalBudgetCents,
+    categories: {
+      intercity: { ...empty }, accommodation: { ...empty }, localTransit: { ...empty },
+      dining: { ...empty }, tickets: { ...empty }, contingency: { ...empty },
+    },
+    estimatedTotalCents: 0,
+    estimatedMinCents: 0,
+    estimatedMaxCents: 0,
+    gapCents: totalBudgetCents,
+    cuttableSuggestions: [],
+  };
+}
+
+/** 确定性修复：按违规提示削减超长日的最后一个活动。 */
+function trimOverlongDays(plan: TripPlan, violations: { rule: string; dayIndex?: number }[]) {
+  const targets = new Set(
+    violations
+      .filter((v) => (v.rule === "V-DAY-01" || v.rule === "V-DAY-02") && v.dayIndex)
+      .map((v) => v.dayIndex!),
+  );
+  for (const day of plan.days) {
+    if (!targets.has(day.dayIndex)) continue;
+    if (day.activities.length > 2) {
+      day.activities.pop();
+      day.activities.forEach((a, i) => (a.order = i + 1));
+      day.transits = day.transits.slice(0, Math.max(0, day.activities.length - 1));
+    }
+  }
+}

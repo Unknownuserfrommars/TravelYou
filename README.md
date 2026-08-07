@@ -1,0 +1,212 @@
+# M48 —— AI 旅行规划 MVP（本地版）
+
+多城行程规划 + Credits 计费的本地可运行 MVP。实现依据是
+`C:\Users\Kevin\Documents\Codex\2026-08-07\plan\outputs\AI旅行规划MVP-产品与技术实施方案-v2.md`
+（下称「规格书」），代码里的 `§x.y` 注释都指向该文档对应章节。
+
+**当前状态**：登录 → 报价 → 冻结 → 生成 → 校验 → 结算 → 查看 → 免费切档 全链路跑通。
+不含任何支付功能（按要求）。
+
+---
+
+## 快速开始
+
+```bash
+pnpm install
+pnpm dev
+```
+
+打开 http://localhost:3000 → 「登录」→ 输入邮箱 → **验证码打印在运行 `pnpm dev` 的终端里**，
+不发邮件。首次登录自动建账户并赠送 200 Credits。
+
+`BOOTSTRAP_ADMIN_EMAIL` 指定的邮箱首次登录即为管理员，可访问 `/admin`
+发放 Credits、生成兑换码、查看任务与成本。
+
+### 环境变量
+
+仓库里**没有** `.env.local`（已 gitignore）。按 `.env.example` 复制一份并填入：
+
+```bash
+cp .env.example .env.local
+```
+
+| 变量 | 必填 | 说明 |
+| --- | :---: | --- |
+| `DEEPSEEK_API_KEY` | ✅ | 唯一的模型供应商 |
+| `AMAP_WEB_SERVICE_KEY` | — | 不填则用内置离线 POI 数据集（见下） |
+| `SESSION_SECRET` | ✅ | 任意长随机串 |
+| `BOOTSTRAP_ADMIN_EMAIL` | — | 该邮箱首次登录自动成为管理员 |
+
+⚠️ 高德的 Key 必须是 **Web 服务** 类型，不是 Web端(JS API) 类型，否则所有请求返回
+`INVALID_USER_SCODE`。
+
+### 常用命令
+
+```bash
+pnpm dev         # 开发服务器
+pnpm test        # 43 个单元/集成测试
+pnpm typecheck   # tsc --noEmit
+pnpm build       # 生产构建
+```
+
+不经过 Web 层直接跑一次完整管线（排查问题时最有用）：
+
+```bash
+node --import ./tests/register.mjs scripts/run-pipeline.mjs quick
+```
+
+---
+
+## 已实测的关键数据
+
+2026-08-08 实测，上海出发、北京+天津 4 天 2 人行程：
+
+| 档位 | 模型 | 思考 | 耗时 | tokens(in/out/reasoning) | 供应商成本 | 计价 |
+| --- | --- | --- | ---: | --- | ---: | ---: |
+| quick | `deepseek-v4-flash` | 关 | 12–14 s | 3.4k / 1.9k / 0 | $0.0010 | 100 Credits |
+| premium | `deepseek-v4-pro` | 开 | 129 s | 3.4k / 7.7k / 5.9k | $0.0133 | 500 Credits |
+
+**⚠️ 定价需要复核。** 精品档的供应商成本是快速档的 **13 倍**，但只收 5 倍 Credits，
+单位 Credit 的成本高出 2.7 倍。规格书 §7.3 说过正式定价要按真实 token 复核——
+这就是那份真实数据。要么把 premium 提到 ~1300 Credits，要么接受它是引流档。
+
+premium 的 129 s 也已接近规格书设定的 180 s 超时，更长的行程（更多城市 = 更多次
+分城调用）会超时。上线前要么调高超时，要么对 premium 限制天数。
+
+---
+
+## 三个踩过的坑（都已修复，避免重复踩）
+
+### 1. DeepSeek 的 thinking 省略 ≠ 关闭
+
+`deepseek-v4-flash` **默认开启推理**。省略 `thinking` 参数时仍产生 reasoning tokens；
+长 prompt 下推理会吃光整个 `max_tokens`，返回 `finish_reason="length"` 且 `content` 为空。
+第一次实测就是这样卡了 89 秒 × 3 次重试。
+
+必须显式传 `thinking: { type: "disabled" }`。见 `src/lib/providers/model/deepseek.ts`。
+修好之后单次调用从 89 s 降到 3.5 s。
+
+### 2. 交通日不能从日期池里扣
+
+规格书 §8.2 写的是 `remaining = totalDays - N - transitDays`。照做会导致分配出的日期
+总数少于行程天数，而 §4.5 要求 `days[]` 覆盖每一天 —— 校验规则 V-COVER-01 直接判
+「第 3 天缺失」让任务失败。
+
+正确做法：所有日期都归属某座城市，`transitDays` 只用来**降低当天的活动容量**
+（交通日少排 1–2 个活动），不减少日期数量。见 `src/lib/pipeline/day-allocation.ts`。
+
+### 3. 账本必须先查幂等再改余额
+
+`applyDelta` 是「先更新 `credit_accounts`，再插 `credit_ledger`」。最初的写法是等唯一
+索引报错再吞掉异常返回 —— 但那时余额**已经改过了**，于是重复调用 `releaseCredits`
+会凭空生成 Credits。单元测试 `释放幂等：重复释放不会凭空生成 Credits` 抓到了这个。
+
+正确做法：在改动余额**之前**查 `credit_ledger` 是否已有该 `(type, refType, refId)`。
+唯一索引只作为最后一道防线，触发时必须回滚而不是吞掉。见 `src/lib/credits/ledger.ts`。
+
+---
+
+## 与规格书的偏差
+
+本地版为了「无云依赖、开箱即跑」做了以下替换。每一处都保持了接口形状，
+将来平移回规格书的架构只需换实现。
+
+| 规格书 | 本地版 | 说明 |
+| --- | --- | --- |
+| Supabase Postgres | **SQLite**（`node:sqlite`，Node 24 内置） | 零原生编译。DDL 见 `src/lib/db/schema.sql`，与 §5 的 Postgres 版一一对应 |
+| RLS 行级权限 | **查询层归属校验** | 单进程服务端，每个读写都带 `user_id` 判断。RLS 语义写在注释里，迁移时可直接翻译 |
+| `SELECT ... FOR UPDATE` | **`BEGIN IMMEDIATE` + 同步执行** | SQLite 串行化写入，同样保证「读余额→判断→写入」的临界区不可分割。`tx()` 可重入 |
+| Supabase Auth 邮箱 OTP | **OTP 打印到终端** | 无需邮件服务。流程与线上一致，只换发送通道 |
+| Cloudflare Workflows | **进程内异步 + stage 写库** | 步骤划分与 §7.1 完全一致，便于平移。配套兜底扫描见下 |
+| 高德 POI | **内置离线数据集**（未配 Key 时） | 见下节 |
+| Stripe / 支付 | **管理员发放 + 兑换码** | `PaymentProvider` 接口与 `purchases` 表已建好，入账统一走同一条路径 |
+
+### 关于 POI 数据
+
+没配 `AMAP_WEB_SERVICE_KEY` 时使用 `LocalSeedPlaceProvider`：内置 10 座城市
+（北京/上海/天津/杭州/南京/济南/苏州/成都/西安/广州）约 100 个景点。
+
+**坐标是近似值，票价是估算，都不是实时数据。** 所以这些条目一律标
+`sourceType: "seed"`，并在行程里附 `W-POI-SEED` 警告 —— 不把离线数据伪装成实时数据
+是规格书 §17 决策 14 的硬要求。
+
+填入 `AMAP_WEB_SERVICE_KEY` 即自动切换到 `AmapPlaceProvider`（真实 POI + 真实路线
++ 缓存 + 并发限流），管线代码完全不用改。**已用真实 Key 实测通过**：城市解析、POI
+检索、市内路线、缓存命中、完整生成链路。
+
+#### 高德检索的两个坑（已修）
+
+**只给 `keywords` 会混进景区内部子点。** 搜「历史古迹」返回的是
+颐和园 / 颐和园-佛香阁 / 十七孔桥 / 乐寿堂 / 德和园 —— 后四个都在颐和园里面，
+排进行程就成了「逛完颐和园步行 1 分钟到佛香阁」。`isSubPoi()` 用三条独立信号剔除：
+高德自己的 `parent` 字段、名称前缀已被收录、地址里出现已收录 POI 的名字。
+
+**只给 `types` 则完全没有相关性排序。** 实测返回的是「于家务村清真寺」
+「顺义某烧烤店」这类全市范围内的任意 POI。
+
+结论是两个都要给：`keywords` 负责相关性，`types` 负责类目约束。
+另外各兴趣类目**轮流取**，否则第一个类目会占满全部 12 个名额。
+
+---
+
+## 结构
+
+```
+src/
+  lib/
+    db/            SQLite 连接、可重入事务、schema.sql、目录数据 seed
+    credits/       账本：发放/兑换/冻结/结算/释放/退款，全部幂等
+    auth/          邮箱 OTP + 会话
+    types/trip.ts  ★ TripPlan 完整 Zod schema（规格书 §4，全系统的中心契约）
+    providers/
+      model/       DeepSeekProvider（含 thinking 开关、空响应重试、截断检测）
+      place/       PlaceProvider 抽象 + 高德实现 + 离线种子实现
+      pricing/     EstimatePricingProvider（只出区间与深链，不编造班次）
+    pipeline/
+      city-order.ts     §8.1 固定起终点的开放路径 + 最近邻 + 2-opt
+      day-allocation.ts §8.2 城市天数分配
+      rebudget.ts       §8.3 确定性预算重算（免费切档的实现）
+      prompts.ts        §9  两阶段 prompt + nonce 注入隔离
+      validate.ts       §10 校验规则表
+      run.ts            §7  生成管线编排
+      sweeper.ts        §7.3 兜底扫描
+    errors.ts      §12 错误码表（25 个错误码 + 8 个警告码）
+    quote.ts       报价、requestHash
+  app/             页面与 API 路由
+tests/             43 个测试（含账本并发与幂等、三个算法的手算用例）
+```
+
+### 兜底扫描
+
+生成任务是进程内异步执行的，进程重启或热重载会留下永远停在 `running` 的孤儿任务，
+它们占着 `generation_jobs_one_active` 唯一索引，用户再也发不出新任务、冻结的 Credits
+也回不来。`src/lib/pipeline/sweeper.ts` 每 5 分钟扫一次（启动时也扫一次）：
+
+- `running` 超过 15 分钟 → 释放 Credits + 标记失败
+- `queued` 超过 2 分钟 → 同上
+- 已成功但账本缺 `settle` → 幂等补结算
+
+管理员也可以 `POST /api/admin/sweep` 手动触发。
+
+---
+
+## 测试覆盖
+
+43 个测试，`pnpm test` 全绿。重点在最容易出错也最要命的地方：
+
+- **账本**（14 个）：并发双花、结算/释放/发放/退款各自的幂等、账本 UPDATE/DELETE
+  被触发器拒绝、兑换码只能用一次、流水快照与余额始终一致
+- **三个算法**：都用规格书里的手算用例做断言 —— 天数分配（日期必须完整覆盖）、
+  预算重算（均衡档合计 386640 分）、城市排序（端点固定、幂等、不劣于用户输入）
+- **兜底扫描**（5 个）：卡住的任务被回收、正在跑的不被误伤、补结算幂等
+
+---
+
+## 还没做的
+
+- **限流**：规格书 §14.3 要求的 IP/用户限流没做。本地单用户场景下不影响，
+  但这是公开部署前的必做项
+- **模型修复回路**：规格书 §10 的 `model_repair` 目前用确定性裁剪代替
+  （削减超长日的最后一个活动），不回灌模型 —— 避免重复付费。POI 不合法仍是硬失败
+- **premium 超时余量不足**：129 s / 180 s，长行程会超时
+- 铁路与机酒全部是估算区间 + 跳转深链，没有实时价格源

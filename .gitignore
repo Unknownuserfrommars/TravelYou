@@ -1,0 +1,21 @@
+node_modules/
+.next/
+out/
+build/
+
+# 本地数据库（含用户、账本、行程）
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+
+# 密钥 —— 绝不入库
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+
+*.tsbuildinfo
+next-env.d.ts
+.DS_Store

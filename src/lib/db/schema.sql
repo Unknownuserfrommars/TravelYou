@@ -1,0 +1,225 @@
+-- M48 本地 MVP schema (SQLite)
+-- 对应规格书 §5。本地版与 Postgres 版的差异见 README「与规格书的偏差」。
+--   uuid        -> text（应用侧 crypto.randomUUID()）
+--   timestamptz -> text（ISO8601 UTC，形如 2026-08-08T03:04:05.000Z）
+--   jsonb       -> text（JSON 字符串）
+--   enum        -> text + CHECK
+--   RLS         -> 无。单进程服务端，归属校验在查询层强制（见 lib/db/guards.ts）
+
+pragma journal_mode = WAL;
+pragma foreign_keys = on;
+
+-- ── 用户与会话 ──────────────────────────────────────────────────────────────
+
+create table if not exists users (
+  id          text primary key,
+  email       text not null unique,
+  role        text not null default 'user' check (role in ('user','admin')),
+  created_at  text not null
+);
+
+create table if not exists otp_codes (
+  email       text not null,
+  code        text not null,
+  expires_at  text not null,
+  consumed    integer not null default 0,
+  attempts    integer not null default 0,
+  created_at  text not null
+);
+create index if not exists otp_codes_email_idx on otp_codes (email, created_at desc);
+
+create table if not exists sessions (
+  id          text primary key,
+  user_id     text not null references users(id) on delete cascade,
+  created_at  text not null,
+  expires_at  text not null
+);
+create index if not exists sessions_user_idx on sessions (user_id);
+
+-- ── Credits ────────────────────────────────────────────────────────────────
+
+create table if not exists credit_accounts (
+  user_id     text primary key references users(id) on delete cascade,
+  available   integer not null default 0,          -- 允许为负（拒付场景）
+  reserved    integer not null default 0,
+  version     integer not null default 0,
+  updated_at  text not null,
+  check (reserved >= 0)
+);
+
+create table if not exists credit_ledger (
+  id               text primary key,
+  user_id          text not null references users(id) on delete cascade,
+  type             text not null check (type in
+                     ('grant','redeem','purchase','reserve','settle','release','refund','chargeback')),
+  available_delta  integer not null,
+  reserved_delta   integer not null,
+  available_after  integer not null,
+  reserved_after   integer not null,
+  reference_type   text not null,
+  reference_id     text,
+  metadata         text not null default '{}',
+  created_at       text not null,
+  check (available_delta <> 0 or reserved_delta <> 0)
+);
+create index if not exists credit_ledger_user_idx on credit_ledger (user_id, created_at desc);
+
+-- 幂等的最后一道防线：同一引用同一类型只能有一条流水（规格书 §5.2）
+create unique index if not exists credit_ledger_ref_uniq
+  on credit_ledger (type, reference_type, reference_id)
+  where reference_id is not null;
+
+-- 账本只可追加（规格书 §5.2 / §15.3）
+create trigger if not exists credit_ledger_no_update
+  before update on credit_ledger
+begin
+  select raise(ABORT, 'credit_ledger is append-only');
+end;
+
+create trigger if not exists credit_ledger_no_delete
+  before delete on credit_ledger
+begin
+  select raise(ABORT, 'credit_ledger is append-only');
+end;
+
+-- ── 目录 ───────────────────────────────────────────────────────────────────
+
+create table if not exists model_plans (
+  id            text primary key,
+  display_name  text not null,
+  provider      text not null,
+  model_id      text not null,
+  thinking      integer not null default 0,
+  base_credits  integer not null check (base_credits > 0),
+  enabled       integer not null default 1,
+  sort_order    integer not null default 0,
+  config        text not null default '{}',
+  updated_at    text not null
+);
+
+create table if not exists duration_multipliers (
+  min_days    integer primary key,
+  max_days    integer not null,
+  multiplier  real not null
+);
+
+-- 充值包：建表留位，首轮全部 enabled=0（规格书 §5.4 / §6）
+create table if not exists credit_packages (
+  id                  text primary key,
+  name                text not null,
+  credits             integer not null,
+  amount_minor        integer not null,
+  currency            text not null default 'cny',
+  provider_price_ref  text,
+  enabled             integer not null default 0,
+  sort_order          integer not null default 0
+);
+
+-- ── 支付（适配器留位，首轮只有 admin_grant / redeem）────────────────────────
+
+create table if not exists purchases (
+  id                   text primary key,
+  user_id              text not null references users(id) on delete cascade,
+  package_id           text references credit_packages(id),
+  provider             text not null,
+  provider_session_id  text,
+  provider_event_id    text,
+  credits              integer not null,
+  amount_minor         integer not null default 0,
+  currency             text not null default 'cny',
+  status               text not null default 'pending'
+                         check (status in ('pending','paid','failed','refunded','chargeback')),
+  created_at           text not null,
+  paid_at              text
+);
+create unique index if not exists purchases_provider_event_uniq
+  on purchases (provider, provider_event_id) where provider_event_id is not null;
+create index if not exists purchases_user_idx on purchases (user_id, created_at desc);
+
+create table if not exists redeem_codes (
+  code        text primary key,
+  credits     integer not null check (credits > 0),
+  batch       text,
+  used_by     text references users(id),
+  used_at     text,
+  expires_at  text,
+  created_at  text not null
+);
+create index if not exists redeem_codes_batch_idx on redeem_codes (batch);
+
+-- ── 生成 ───────────────────────────────────────────────────────────────────
+
+create table if not exists generation_quotes (
+  id              text primary key,
+  user_id         text not null references users(id) on delete cascade,
+  model_plan_id   text not null references model_plans(id),
+  trip_days       integer not null check (trip_days between 1 and 30),
+  quoted_credits  integer not null,
+  request_hash    text not null,
+  created_at      text not null,
+  expires_at      text not null
+);
+create index if not exists generation_quotes_user_idx on generation_quotes (user_id, created_at desc);
+
+create table if not exists generation_jobs (
+  id                   text primary key,
+  user_id              text not null references users(id) on delete cascade,
+  quote_id             text not null references generation_quotes(id),
+  idempotency_key      text not null,
+  status               text not null default 'queued'
+                         check (status in ('queued','running','succeeded','failed','refunded')),
+  stage                text,
+  progress             integer not null default 0,
+  quoted_credits       integer not null,
+  model_plan_id        text not null,
+  model_id             text not null,
+  input_tokens         integer,
+  output_tokens        integer,
+  reasoning_tokens     integer,
+  cached_input_tokens  integer,
+  provider_cost_usd    real,
+  error_code           text,
+  itinerary_id         text,
+  trip_request         text not null,
+  created_at           text not null,
+  started_at           text,
+  finished_at          text
+);
+create unique index if not exists generation_jobs_idem_uniq
+  on generation_jobs (user_id, idempotency_key);
+-- 每用户同时最多一个生成任务，数据库层强制（规格书 §5.6）
+create unique index if not exists generation_jobs_one_active
+  on generation_jobs (user_id) where status in ('queued','running');
+create index if not exists generation_jobs_status_idx on generation_jobs (status, created_at);
+
+create table if not exists itineraries (
+  id                 text primary key,
+  user_id            text not null references users(id) on delete cascade,
+  generation_job_id  text not null unique references generation_jobs(id),
+  trip_request       text not null,
+  trip_plan          text not null,
+  budget_mode        text not null check (budget_mode in ('budget','balanced','comfortable')),
+  created_at         text not null,
+  updated_at         text not null
+);
+create index if not exists itineraries_user_idx on itineraries (user_id, created_at desc);
+
+-- ── 缓存（规格书 §11.2）────────────────────────────────────────────────────
+
+create table if not exists place_cache (
+  cache_key   text primary key,
+  provider    text not null,
+  kind        text not null,
+  payload     text not null,
+  fetched_at  text not null,
+  expires_at  text not null
+);
+
+create table if not exists route_cache (
+  cache_key   text primary key,
+  provider    text not null,
+  mode        text not null,
+  payload     text not null,
+  fetched_at  text not null,
+  expires_at  text not null
+);

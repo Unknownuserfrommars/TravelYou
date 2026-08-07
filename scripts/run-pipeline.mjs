@@ -1,0 +1,85 @@
+// 在 Next.js 之外直接跑一次完整生成管线，用于定位卡点。
+// 用法: node --import ./tests/register.mjs scripts/run-pipeline.mjs [quick|premium]
+import { readFileSync } from "node:fs";
+
+for (const line of readFileSync(".env.local", "utf8").split("\n")) {
+  const i = line.indexOf("=");
+  if (i > 0) process.env[line.slice(0, i).trim()] ||= line.slice(i + 1).trim();
+}
+
+const { nowIso, run, uuid, get } = await import("@/lib/db");
+const { ensureAccount, grantCredits, reserveCredits, getAccount } = await import("@/lib/credits/ledger");
+const { runGeneration } = await import("@/lib/pipeline/run");
+
+const planId = process.argv[2] || "quick";
+
+const userId = uuid();
+run("insert into users (id, email, role, created_at) values (?,?,?,?)",
+  userId, `pipeline-${userId.slice(0, 8)}@local.test`, "user", nowIso());
+ensureAccount(userId);
+grantCredits(userId, 2000, "pipeline test", uuid());
+
+const request = {
+  originCity: "上海", returnCity: "上海",
+  startDate: "2026-10-01", endDate: "2026-10-04",
+  cities: [{ name: "北京", order: 0 }, { name: "天津", order: 1 }],
+  travelers: { count: 2, groupType: "couple" },
+  totalBudget: { amountCents: 600000, currency: "CNY" },
+  interests: ["历史", "美食"],
+  pace: "balanced", budgetMode: "balanced",
+  specialRequirements: "想避开人多的地方",
+};
+
+const quoteId = uuid();
+const jobId = uuid();
+const plan = get("select model_id, base_credits from model_plans where id = ?", planId);
+const credits = plan.base_credits;
+
+run(`insert into generation_quotes (id, user_id, model_plan_id, trip_days, quoted_credits, request_hash, created_at, expires_at)
+     values (?,?,?,?,?,?,?,?)`,
+  quoteId, userId, planId, 4, credits, "x", nowIso(),
+  new Date(Date.now() + 600000).toISOString());
+
+reserveCredits(userId, jobId, credits);
+run(`insert into generation_jobs (id, user_id, quote_id, idempotency_key, status, quoted_credits,
+       model_plan_id, model_id, trip_request, created_at)
+     values (?,?,?,?, 'queued', ?,?,?,?,?)`,
+  jobId, userId, quoteId, uuid(), credits, planId, plan.model_id,
+  JSON.stringify(request), nowIso());
+
+console.log(`job ${jobId} (${planId} / ${plan.model_id}), 冻结 ${credits} Credits`);
+
+const started = Date.now();
+const ticker = setInterval(() => {
+  const j = get("select stage, status from generation_jobs where id = ?", jobId);
+  console.log(`  [${((Date.now() - started) / 1000).toFixed(0)}s] ${j.status} / ${j.stage ?? "-"}`);
+}, 3000);
+
+await runGeneration(jobId);
+clearInterval(ticker);
+
+const job = get("select * from generation_jobs where id = ?", jobId);
+const acct = getAccount(userId);
+console.log(`\n结果: ${job.status}  用时 ${((Date.now() - started) / 1000).toFixed(1)}s`);
+console.log(`错误: ${job.error_code ?? "无"}`);
+console.log(`tokens: in=${job.input_tokens} out=${job.output_tokens} reasoning=${job.reasoning_tokens}`);
+console.log(`成本: $${(job.provider_cost_usd ?? 0).toFixed(5)}`);
+console.log(`账户: available=${acct.available} reserved=${acct.reserved}`);
+
+if (job.itinerary_id) {
+  const it = get("select trip_plan from itineraries where id = ?", job.itinerary_id);
+  const tp = JSON.parse(it.trip_plan);
+  console.log(`\n《${tp.summary.title}》`);
+  console.log(`预计 ¥${(tp.summary.estimatedTotalCents / 100).toFixed(0)} / 预算 ¥${(tp.summary.totalBudgetCents / 100).toFixed(0)}`);
+  for (const d of tp.days) {
+    console.log(`\n第${d.dayIndex}天 ${d.date} ${d.cityName}${d.theme ? ` — ${d.theme}` : ""}`);
+    d.activities.forEach((a, i) => {
+      console.log(`  ${a.startTime} ${a.name} (${a.durationMinutes}分, ${a.poiId})`);
+      const t = d.transits[i];
+      if (t) console.log(`         ↓ ${t.mode} ${t.durationMinutes}分 ${(t.distanceMeters / 1000).toFixed(1)}km`);
+    });
+  }
+  console.log("\n警告:");
+  for (const w of tp.warnings) console.log(`  [${w.code}] ${w.message}`);
+}
+process.exit(0);
