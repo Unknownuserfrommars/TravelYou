@@ -16,15 +16,15 @@ export function ensureAnonymousAllowance(user: { id: string; email: string }): v
   const account = getAccount(user.id);
   if (account.available >= ANONYMOUS_CREDIT_FLOOR) return;
 
-  // refId 带用户与时间桶：grantCredits 对同一 refId 幂等，
+  // refId 带额度版本、用户与时间桶：grantCredits 对同一 refId 幂等，
   // 所以每个账户在每个冷却窗口最多补一次，不必另存状态。
-  // ★ 必须带 user.id —— 现在每位访客一个账户，只用时间桶会让
-  //   第二位访客命中第一位的 refId 而拿不到补额。
+  // ★ 额度版本保证从旧门槛（600）升级时，即使本小时已按旧规则补过，
+  //   也能立即补到新门槛；user.id 则保证不同访客不会互相命中。
   const bucket = Math.floor(Date.now() / ANONYMOUS_TOPUP_COOLDOWN_MS);
   grantCredits(
     user.id,
     ANONYMOUS_CREDIT_FLOOR - account.available,
     "匿名体验自动补额",
-    `anon_topup:${user.id}:${bucket}`,
+    `anon_topup:${ANONYMOUS_CREDIT_FLOOR}:${user.id}:${bucket}`,
   );
 }

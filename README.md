@@ -19,7 +19,7 @@ pnpm dev
 
 打开 http://localhost:3000 即可使用。烟雾测试期间登录已关闭：**每位访客首次访问自动获得
 一个独立的匿名账户**（额度、行程、账本互不相干，身份靠 session cookie 维系，
-清 cookie 即为新访客），并赠送 600 Credits。恢复邮箱 OTP 登录时，把
+清 cookie 即为新访客），并赠送 60,000 Credits。恢复邮箱 OTP 登录时，把
 `src/lib/auth/config.ts` 的 `AUTH_DISABLED` 改回 `false`。
 
 免登录期间不会授予管理员权限；恢复登录后，`BOOTSTRAP_ADMIN_EMAIL` 指定的邮箱首次登录
@@ -69,7 +69,7 @@ cp .env.example .env.local
 
 ```bash
 pnpm dev         # 开发服务器
-pnpm test        # 148 个单元/集成测试
+pnpm test        # 149 个单元/集成测试
 pnpm typecheck   # tsc --noEmit
 pnpm build       # 生产构建
 ```
@@ -301,9 +301,9 @@ Credits 退回）。现已提到 **32000 tokens / 240 秒**。当前 143 s、13.
 - **每位访客一个独立账户**。首次访问发一个 `guest-<随机>@m48.local` 账户并下发
   session cookie，额度/行程/账本完全隔离；仍然不需要登录，清 cookie 就是新访客。
 - **额度见底自动补足**。`ensureAnonymousAllowance()` 补到
-  `ANONYMOUS_CREDIT_FLOOR`（默认 600），每个冷却窗口最多一次——用
-  `anon_topup:<用户id>:<时间桶>` 作 refId，靠 `grantCredits` 自身的幂等性生效。
-  ★ refId 必须带用户 id：账本唯一索引是全局的，只用时间桶会让第二位访客
+  `ANONYMOUS_CREDIT_FLOOR`（内测默认 60,000），每个冷却窗口最多一次——用
+  `anon_topup:<额度版本>:<用户id>:<时间桶>` 作 refId，靠 `grantCredits` 自身的幂等性
+  生效。额度版本保证旧的 600 门槛即使刚补过也能立即升级；用户 id 则避免第二位访客
   命中第一位的 refId 而拿不到补额。
 
 见 `src/lib/auth/config.ts` 与 `src/lib/auth/anonymous.ts`。
@@ -477,7 +477,7 @@ src/
   app/             页面与 API 路由
   components/      InfoHint（字段说明气泡）、CityCombobox（可搜索城市）、
                    AsyncState（统一的加载/出错/空状态）
-tests/             148 个测试（含账本并发与幂等、算法用例、12306/VariFlight 契约、
+tests/             149 个测试（含账本并发与幂等、算法用例、12306/VariFlight 契约、
                    门到门选择、铁路兜底、匿名补额）
 ```
 
@@ -512,7 +512,8 @@ tests/             148 个测试（含账本并发与幂等、算法用例、123
 - **广义成本选型**（18 个）：门到门而非乘坐时长、穷游/舒适选出不同方案、
   夕发朝至省住宿能翻盘、跨天要罚掉一整天、晚间到达吃掉全天
 - **铁路兜底**（5 个）：与真实车次的偏差上限、长距离不得退化成航班时长、短途按高铁算
-- **匿名补额**（6 个）：额度耗尽后能恢复、冷却窗口内不重复补、普通账户不受影响
+- **匿名补额**（10 个）：首次 60,000、旧 600 同小时迁移、额度耗尽后恢复、冷却防重、
+  普通账户不受影响
 - **同行人与预算**（11 个）：独自必须 1 人 / 情侣必须 2 人、细分人数之和须等于总数、
   亲子必须有儿童、预算 -1 表示未设定、城市中文/拼音/缩写搜索
 - **旅行画像**（13 个）：出处核不上就丢弃且不写库、完全没出处时画像一字不改、
