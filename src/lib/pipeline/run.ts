@@ -478,6 +478,29 @@ async function buildPlan(
   }
   if (!days.length) throw new AppError("E-MODEL-003", "no days produced");
 
+  // ★ 补齐模型漏掉的日期。
+  //   模型偶尔会少给一天（尤其是交通时间窗把当天压得排不下活动时），
+  //   而 V-COVER-01 对缺失日期是硬失败 —— 整次生成作废、Credits 退回、用户白等。
+  //   一天没有活动是合理输出（当天在赶路），缺一天则不是。这里按城市归属补空日，
+  //   把「模型少写了一天」降级成「这天没安排」，而不是让整个行程失败。
+  const producedDays = new Set(days.map((d) => d.dayIndex));
+  for (const seg of citySegments) {
+    for (const dayIndex of seg.dayIndexes) {
+      if (producedDays.has(dayIndex)) continue;
+      days.push({
+        dayIndex,
+        date: addDays(request.startDate, dayIndex - 1),
+        cityName: seg.cityName,
+        theme: null,
+        activities: [],
+        transits: [],
+        dailyTotalMinutes: 0,
+        dailyCostCents: 0,
+        notes: ["当天主要用于城际交通，未安排景点。"],
+      });
+    }
+  }
+
   // 模型只能建议；12306 时刻是硬约束。确定性移除赶不上火车或尚未到站的活动。
   for (const day of days) {
     const rail = railConstraintsByDay.get(day.dayIndex);

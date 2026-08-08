@@ -1,24 +1,51 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { AUTH_DISABLED } from "@/lib/auth/config";
+import { CityCombobox } from "@/components/CityCombobox";
+import { FieldLabel, InfoHint } from "@/components/InfoHint";
 
 const INTERESTS = ["历史", "人文", "自然", "美食", "购物", "摄影", "亲子", "夜生活"];
-const GROUP_TYPES = [
-  { v: "solo", l: "独自" }, { v: "couple", l: "情侣" }, { v: "friends", l: "朋友" },
-  { v: "family", l: "亲子" }, { v: "with_elderly", l: "带老人" },
-];
 const PACES = [{ v: "relaxed", l: "轻松" }, { v: "balanced", l: "适中" }, { v: "intensive", l: "紧凑" }];
 const MODES = [{ v: "budget", l: "穷游" }, { v: "balanced", l: "均衡" }, { v: "comfortable", l: "舒适" }];
+
+/** 同行类型决定需要填哪些人数。 */
+const GROUP_TYPES = [
+  { v: "solo", l: "独自", hint: "固定 1 人" },
+  { v: "couple", l: "情侣", hint: "固定 2 人" },
+  { v: "friends", l: "朋友", hint: "2 人及以上" },
+  { v: "family", l: "亲子", hint: "需填成人与儿童人数" },
+  { v: "with_elderly", l: "带老人", hint: "需填成人与老人人数" },
+] as const;
+
+type GroupType = (typeof GROUP_TYPES)[number]["v"];
+
+const UNKNOWN_BUDGET = -1;
+
+const HINTS = {
+  originCity:
+    "行程的起点城市，也就是你出发时所在的城市。系统会据此查询去程的火车或航班，"
+    + "并把出发当天的交通时间预留出来。",
+  returnCity:
+    "行程结束后返回的城市。多数情况与出发城市相同，留空即按出发城市处理；"
+    + "如果你打算从别的城市回家（例如去程北京、回程从上海走），在这里填实际的返程城市。",
+  budget:
+    "整趟行程的全包预算，含往返大交通、住宿、当地交通、餐饮和门票。"
+    + "填「不确定」则不做超支判断，系统仍会按所选风格给出完整的花费预估。",
+  cities: "按你想走的顺序添加目的地。可以用上下箭头调整先后，也可以让系统给一个更顺路的顺序。",
+  interests: "可多选，用来筛选景点类型。至少选一项效果更好。",
+} as const;
 
 interface Plan { id: string; displayName: string; modelId: string; thinking: boolean; baseCredits: number }
 interface Quote { quoteId: string; quotedCredits: number; tripDays: number; available: number; sufficient: boolean }
 interface Suggestion { suggestedOrder: string[]; savedMinutes: number; changed: boolean; estimated: boolean }
 
 function today(offset = 0) {
-  return new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date(Date.now() + offset * 86_400_000));
 }
 
 export default function PlanPage() {
@@ -28,12 +55,19 @@ export default function PlanPage() {
   const [placeData, setPlaceData] = useState<"amap" | "seed">("seed");
 
   const [originCity, setOriginCity] = useState("上海");
-  const [returnCity, setReturnCity] = useState("上海");
+  const [returnCity, setReturnCity] = useState("");
   const [startDate, setStartDate] = useState(today(7));
   const [endDate, setEndDate] = useState(today(10));
   const [cities, setCities] = useState<string[]>(["北京", "天津"]);
-  const [count, setCount] = useState(2);
-  const [groupType, setGroupType] = useState("couple");
+
+  // 默认 1 人独自 —— 不预设用户是情侣出行
+  const [groupType, setGroupType] = useState<GroupType>("solo");
+  const [friendsCount, setFriendsCount] = useState(3);
+  const [adults, setAdults] = useState(2);
+  const [children, setChildren] = useState(1);
+  const [elderly, setElderly] = useState(1);
+
+  const [budgetKnown, setBudgetKnown] = useState(false);
   const [budgetYuan, setBudgetYuan] = useState(6000);
   const [interests, setInterests] = useState<string[]>(["历史", "美食"]);
   const [pace, setPace] = useState("balanced");
@@ -50,15 +84,14 @@ export default function PlanPage() {
 
   useEffect(() => {
     if (!AUTH_DISABLED) {
-      fetch("/api/me").then((r) => r.json()).then((d) => setAuthed(Boolean(d.user)));
+      fetch("/api/me").then((r) => r.json()).then((d) => setAuthed(Boolean(d.user))).catch(() => setAuthed(false));
     }
     fetch("/api/model-plans").then((r) => r.json()).then((d) => {
-      setPlans(d.plans);
-      setPlaceData(d.placeData);
-    });
+      setPlans(d.plans ?? []);
+      setPlaceData(d.placeData ?? "seed");
+    }).catch(() => { /* 档位加载失败不阻塞表单 */ });
   }, []);
 
-  // 轮询任务状态
   useEffect(() => {
     if (!jobId) return;
     const timer = setInterval(async () => {
@@ -81,27 +114,64 @@ export default function PlanPage() {
     return () => clearInterval(timer);
   }, [jobId, router]);
 
+  // ── 人数由同行类型推导 ──
+  const travelers = useMemo(() => {
+    switch (groupType) {
+      case "solo": return { count: 1, adults: 1, children: 0, elderly: 0, groupType };
+      case "couple": return { count: 2, adults: 2, children: 0, elderly: 0, groupType };
+      case "friends": return { count: friendsCount, adults: friendsCount, children: 0, elderly: 0, groupType };
+      case "family": return { count: adults + children, adults, children, elderly: 0, groupType };
+      case "with_elderly": return { count: adults + elderly, adults, children: 0, elderly, groupType };
+    }
+  }, [groupType, friendsCount, adults, children, elderly]);
+
   const totalDays = Math.max(
     1,
     Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86_400_000) + 1,
   );
   const cleanCities = cities.map((c) => c.trim()).filter(Boolean);
   const tooManyCities = cleanCities.length > totalDays;
+  const badDates = endDate < startDate;
+
+  const formIssue =
+    badDates ? "结束日期不能早于开始日期"
+    : tooManyCities ? `城市数（${cleanCities.length}）不能超过行程天数（${totalDays}），每城至少一天`
+    : !cleanCities.length ? "请至少添加一个目的地城市"
+    : !originCity.trim() ? "请填写出发城市"
+    : travelers.count < 1 ? "出行人数至少 1 人"
+    : groupType === "friends" && friendsCount < 2 ? "「朋友」至少 2 人"
+    : groupType === "family" && children < 1 ? "「亲子」至少 1 名儿童"
+    : groupType === "with_elderly" && elderly < 1 ? "「带老人」至少 1 位老人"
+    : budgetKnown && budgetYuan <= 0 ? "预算需为正数，或选择「不确定」"
+    : null;
 
   function buildRequest() {
     return {
       originCity: originCity.trim(),
-      returnCity: (returnCity || originCity).trim(),
+      returnCity: (returnCity.trim() || originCity).trim(),
       startDate,
       endDate,
       cities: cleanCities.map((name, i) => ({ name, order: i })),
-      travelers: { count, groupType },
-      totalBudget: { amountCents: Math.round(budgetYuan * 100), currency: "CNY" },
+      travelers,
+      totalBudget: {
+        amountCents: budgetKnown ? Math.round(budgetYuan * 100) : UNKNOWN_BUDGET,
+        currency: "CNY",
+      },
       interests,
       pace,
       budgetMode,
       ...(special.trim() ? { specialRequirements: special.trim() } : {}),
     };
+  }
+
+  function moveCity(from: number, to: number) {
+    if (to < 0 || to >= cities.length) return;
+    const next = [...cities];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    setCities(next);
+    setSuggestion(null);
+    setQuote(null);
   }
 
   async function call<T>(url: string, body: unknown): Promise<T> {
@@ -110,8 +180,8 @@ export default function PlanPage() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error?.message ?? "请求失败");
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json?.error?.message ?? `请求失败（${res.status}）`);
     return json as T;
   }
 
@@ -164,14 +234,10 @@ export default function PlanPage() {
         <h2 className="mb-2 text-lg font-semibold">正在生成行程</h2>
         <p className="muted mb-5 text-sm">{progress?.stageLabel ?? "准备中"}…</p>
         <div className="h-2 w-full overflow-hidden rounded-full" style={{ background: "var(--border)" }}>
-          <div
-            className="h-full transition-all duration-500"
-            style={{ width: `${progress?.progress ?? 0}%`, background: "var(--accent)" }}
-          />
+          <div className="h-full transition-all duration-500"
+            style={{ width: `${progress?.progress ?? 0}%`, background: "var(--accent)" }} />
         </div>
-        <p className="muted mt-4 text-xs">
-          生成失败会自动退回已冻结的 Credits，可以放心等待。
-        </p>
+        <p className="muted mt-4 text-xs">生成失败会自动退回已冻结的 Credits，可以放心等待。</p>
       </div>
     );
   }
@@ -181,66 +247,71 @@ export default function PlanPage() {
       <div>
         <h1 className="text-xl font-semibold">规划一次多城旅行</h1>
         <p className="muted mt-1 text-sm">
-          景点数据来源：{placeData === "amap" ? "高德实时 POI" : "内置离线数据集（未配置高德 Key）"}
-        </p>
-        <p className="mt-1 text-sm text-amber-500">
-          烟雾测试模式：跨城交通仅规划火车，并实时查询 12306 可售车次。
+          景点来源：{placeData === "amap" ? "高德实时 POI" : "内置离线数据集（未配置高德 Key）"}
+          　·　跨城交通按门到门时间自动在火车与飞机之间选择
         </p>
       </div>
 
       <section className="panel space-y-4 p-5">
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="label">出发城市</label>
-            <input className="field" value={originCity} onChange={(e) => setOriginCity(e.target.value)} />
+            <FieldLabel hint={HINTS.originCity}>出发城市</FieldLabel>
+            <CityCombobox value={originCity} onChange={setOriginCity} ariaLabel="出发城市" />
           </div>
           <div>
-            <label className="label">返程城市</label>
-            <input className="field" value={returnCity} placeholder="默认同出发地"
-              onChange={(e) => setReturnCity(e.target.value)} />
+            <FieldLabel hint={HINTS.returnCity}>返程城市</FieldLabel>
+            <CityCombobox value={returnCity} onChange={setReturnCity}
+              placeholder={`默认同出发地（${originCity || "—"}）`} ariaLabel="返程城市" />
           </div>
           <div>
             <label className="label">出发日期</label>
-            <input className="field" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+            <input className="field" type="date" value={startDate}
+              onChange={(e) => { setStartDate(e.target.value); setQuote(null); }} />
           </div>
           <div>
             <label className="label">结束日期</label>
-            <input className="field" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+            <input className="field" type="date" value={endDate}
+              onChange={(e) => { setEndDate(e.target.value); setQuote(null); }} />
           </div>
         </div>
 
         <div>
           <div className="mb-2 flex items-center justify-between">
-            <label className="label mb-0">目的地城市（共 {totalDays} 天）</label>
-            <button className="btn btn-ghost" onClick={() => setCities([...cities, ""])}>+ 添加</button>
+            <FieldLabel hint={HINTS.cities}>目的地城市（共 {totalDays} 天）</FieldLabel>
+            <button type="button" className="btn btn-ghost"
+              onClick={() => setCities([...cities, ""])}>+ 添加</button>
           </div>
           <div className="space-y-2">
-            {cities.map((c, i) => (
-              <div key={i} className="flex items-center gap-2">
-                <span className="muted w-5 text-center text-xs">{i + 1}</span>
-                <input
-                  className="field"
-                  value={c}
-                  onChange={(e) => setCities(cities.map((x, k) => (k === i ? e.target.value : x)))}
-                />
-                <button className="btn btn-ghost" disabled={i === 0}
-                  onClick={() => {
-                    const next = [...cities];
-                    [next[i - 1], next[i]] = [next[i], next[i - 1]];
-                    setCities(next);
-                  }}>↑</button>
-                <button className="btn btn-ghost" disabled={cities.length === 1}
-                  onClick={() => setCities(cities.filter((_, k) => k !== i))}>×</button>
+            {cities.map((city, i) => (
+              <div key={i} className="city-row">
+                <span className="muted w-5 shrink-0 text-center text-xs">{i + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <CityCombobox
+                    value={city}
+                    ariaLabel={`第 ${i + 1} 个目的地`}
+                    placeholder="输入城市名 / 拼音，如 hangzhou"
+                    onChange={(next) => {
+                      setCities(cities.map((c, k) => (k === i ? next : c)));
+                      setSuggestion(null); setQuote(null);
+                    }}
+                  />
+                </div>
+                <button type="button" className="icon-btn" title="上移" aria-label={`把第 ${i + 1} 个城市上移`}
+                  disabled={i === 0} onClick={() => moveCity(i, i - 1)}>↑</button>
+                <button type="button" className="icon-btn" title="下移" aria-label={`把第 ${i + 1} 个城市下移`}
+                  disabled={i === cities.length - 1} onClick={() => moveCity(i, i + 1)}>↓</button>
+                <button type="button" className="icon-btn" title="删除" aria-label={`删除第 ${i + 1} 个城市`}
+                  disabled={cities.length === 1}
+                  onClick={() => { setCities(cities.filter((_, k) => k !== i)); setSuggestion(null); setQuote(null); }}>
+                  ×
+                </button>
               </div>
             ))}
           </div>
-          {tooManyCities && (
-            <p className="mt-2 text-sm text-red-500">
-              城市数（{cleanCities.length}）不能超过行程天数（{totalDays}），每城至少一天。
-            </p>
-          )}
-          <div className="mt-3 flex items-center gap-3">
-            <button className="btn btn-ghost" disabled={busy || !cleanCities.length} onClick={doSuggest}>
+
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <button type="button" className="btn btn-ghost"
+              disabled={busy || cleanCities.length < 2} onClick={doSuggest}>
               看看更顺路的顺序
             </button>
             {suggestion && (
@@ -248,8 +319,11 @@ export default function PlanPage() {
                 {suggestion.changed ? (
                   <>
                     建议：{suggestion.suggestedOrder.join(" → ")}
-                    <span className="muted">（省约 {Math.round(suggestion.savedMinutes / 60)} 小时{suggestion.estimated ? "，估算" : ""}）</span>
-                    <button className="btn btn-ghost ml-2"
+                    <span className="muted">
+                      （省约 {Math.max(0, Math.round(suggestion.savedMinutes / 60))} 小时
+                      {suggestion.estimated ? "，估算" : ""}）
+                    </span>
+                    <button type="button" className="btn btn-ghost ml-2"
                       onClick={() => { setCities(suggestion.suggestedOrder); setSuggestion(null); setQuote(null); }}>
                       采用
                     </button>
@@ -262,49 +336,119 @@ export default function PlanPage() {
           </div>
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-3">
-          <div>
-            <label className="label">出行人数</label>
-            <input className="field" type="number" min={1} max={20} value={count}
-              onChange={(e) => setCount(Math.max(1, Number(e.target.value)))} />
-          </div>
-          <div>
-            <label className="label">同行类型</label>
-            <select className="field" value={groupType} onChange={(e) => setGroupType(e.target.value)}>
-              {GROUP_TYPES.map((g) => <option key={g.v} value={g.v}>{g.l}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="label">全包总预算（元）</label>
-            <input className="field" type="number" min={1} value={budgetYuan}
-              onChange={(e) => setBudgetYuan(Math.max(1, Number(e.target.value)))} />
-          </div>
-        </div>
-
+        {/* ── 同行人 ── */}
         <div>
-          <label className="label">兴趣</label>
+          <label className="label">同行类型</label>
           <div className="flex flex-wrap gap-2">
-            {INTERESTS.map((t) => (
-              <button key={t}
-                className={`btn ${interests.includes(t) ? "btn-primary" : "btn-ghost"}`}
-                onClick={() => setInterests(interests.includes(t)
-                  ? interests.filter((x) => x !== t) : [...interests, t])}>
-                {t}
+            {GROUP_TYPES.map((g) => (
+              <button key={g.v} type="button" title={g.hint}
+                className={`btn ${groupType === g.v ? "btn-primary" : "btn-ghost"}`}
+                onClick={() => { setGroupType(g.v); setQuote(null); }}>
+                {g.l}
               </button>
             ))}
           </div>
+
+          <div className="mt-3 flex flex-wrap items-end gap-3">
+            {groupType === "solo" && <p className="muted text-sm">共 1 人出行。</p>}
+            {groupType === "couple" && <p className="muted text-sm">共 2 人出行。</p>}
+
+            {groupType === "friends" && (
+              <div>
+                <label className="label">总人数</label>
+                <input className="field w-28" type="number" min={2} max={20} value={friendsCount}
+                  onChange={(e) => { setFriendsCount(Math.max(2, Math.min(20, Number(e.target.value) || 2))); setQuote(null); }} />
+              </div>
+            )}
+
+            {(groupType === "family" || groupType === "with_elderly") && (
+              <>
+                <div>
+                  <label className="label">成人</label>
+                  <input className="field w-24" type="number" min={1} max={19} value={adults}
+                    onChange={(e) => { setAdults(Math.max(1, Math.min(19, Number(e.target.value) || 1))); setQuote(null); }} />
+                </div>
+                <div>
+                  <FieldLabel hint={groupType === "family"
+                    ? "12 岁以下按儿童计。系统会降低当日强度、缩短单点停留时间。"
+                    : "系统会减少跨区移动与步行距离，并多留休息时间。"}>
+                    {groupType === "family" ? "儿童" : "老人"}
+                  </FieldLabel>
+                  <input className="field w-24" type="number" min={1} max={19}
+                    value={groupType === "family" ? children : elderly}
+                    onChange={(e) => {
+                      const v = Math.max(1, Math.min(19, Number(e.target.value) || 1));
+                      if (groupType === "family") setChildren(v); else setElderly(v);
+                      setQuote(null);
+                    }} />
+                </div>
+                <p className="muted pb-2 text-sm">共 {travelers.count} 人</p>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* ── 预算 ── */}
+        <div>
+          <FieldLabel hint={HINTS.budget}>全包总预算</FieldLabel>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={`btn ${!budgetKnown ? "btn-primary" : "btn-ghost"}`}
+              onClick={() => { setBudgetKnown(false); setQuote(null); }}>
+              还不确定
+            </button>
+            <button type="button" className={`btn ${budgetKnown ? "btn-primary" : "btn-ghost"}`}
+              onClick={() => { setBudgetKnown(true); setQuote(null); }}>
+              指定金额
+            </button>
+            {budgetKnown && (
+              <span className="flex items-center gap-1">
+                <span className="muted text-sm">¥</span>
+                <input className="field w-32" type="number" min={1} value={budgetYuan}
+                  onChange={(e) => { setBudgetYuan(Math.max(1, Number(e.target.value) || 1)); setQuote(null); }} />
+              </span>
+            )}
+          </div>
+          {!budgetKnown && (
+            <p className="muted mt-2 text-xs">不做超支判断，仍会给出完整的花费预估。</p>
+          )}
+        </div>
+
+        <div>
+          <FieldLabel hint={HINTS.interests}>兴趣（可多选）</FieldLabel>
+          <div className="flex flex-wrap gap-2">
+            {INTERESTS.map((t) => {
+              const on = interests.includes(t);
+              return (
+                <button key={t} type="button" aria-pressed={on}
+                  className={`btn ${on ? "btn-primary" : "btn-ghost"}`}
+                  onClick={() => {
+                    setInterests(on ? interests.filter((x) => x !== t) : [...interests, t]);
+                    setQuote(null);
+                  }}>
+                  {on ? "✓ " : ""}{t}
+                </button>
+              );
+            })}
+          </div>
+          {!interests.length && (
+            <p className="muted mt-2 text-xs">未选兴趣时，系统按历史 / 人文 / 自然 / 美食 综合推荐。</p>
+          )}
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="label">游玩节奏</label>
-            <select className="field" value={pace} onChange={(e) => setPace(e.target.value)}>
+            <select className="field" value={pace}
+              onChange={(e) => { setPace(e.target.value); setQuote(null); }}>
               {PACES.map((p) => <option key={p.v} value={p.v}>{p.l}</option>)}
             </select>
           </div>
           <div>
-            <label className="label">预算风格</label>
-            <select className="field" value={budgetMode} onChange={(e) => setBudgetMode(e.target.value)}>
+            <FieldLabel hint="影响住宿档次、打车比例与餐饮标准。生成后可以随时免费切换，不再扣 Credits。">
+              预算风格
+            </FieldLabel>
+            <select className="field" value={budgetMode}
+              onChange={(e) => { setBudgetMode(e.target.value); setQuote(null); }}>
               {MODES.map((m) => <option key={m.v} value={m.v}>{m.l}</option>)}
             </select>
           </div>
@@ -314,7 +458,7 @@ export default function PlanPage() {
           <label className="label">特殊要求（可选，≤200 字）</label>
           <textarea className="field" rows={2} maxLength={200} value={special}
             placeholder="例如：想避开人多的地方，晚上早点回酒店"
-            onChange={(e) => setSpecial(e.target.value)} />
+            onChange={(e) => { setSpecial(e.target.value); setQuote(null); }} />
         </div>
       </section>
 
@@ -322,7 +466,7 @@ export default function PlanPage() {
         <label className="label mb-0">生成档位</label>
         <div className="grid gap-3 sm:grid-cols-2">
           {plans.map((p) => (
-            <button key={p.id}
+            <button key={p.id} type="button"
               onClick={() => { setPlanId(p.id); setQuote(null); }}
               className="panel p-4 text-left"
               style={{ borderColor: planId === p.id ? "var(--accent)" : "var(--border)", borderWidth: 2 }}>
@@ -330,11 +474,10 @@ export default function PlanPage() {
                 <strong>{p.displayName}</strong>
                 <span className="text-sm">{p.baseCredits} Credits 起</span>
               </div>
-              <p className="muted mt-1 text-xs">
-                {p.modelId}{p.thinking ? " · 思考模式" : ""}
-              </p>
+              <p className="muted mt-1 text-xs">{p.modelId}{p.thinking ? " · 思考模式" : ""}</p>
             </button>
           ))}
+          {!plans.length && <p className="muted text-sm">档位加载中…</p>}
         </div>
 
         {quote && (
@@ -344,9 +487,7 @@ export default function PlanPage() {
                 {quote.tripDays} 天行程，本次消耗 <strong>{quote.quotedCredits}</strong> Credits
                 <span className="muted">（当前余额 {quote.available}）</span>
               </span>
-              {!quote.sufficient && (
-                <Link href="/redeem" className="btn btn-ghost">余额不足，去兑换</Link>
-              )}
+              {!quote.sufficient && <Link href="/redeem" className="btn btn-ghost">余额不足，去兑换</Link>}
             </div>
             <p className="muted mt-2 text-xs">
               报价 10 分钟内有效。生成失败自动退回；切换预算风格不额外收费。
@@ -354,17 +495,22 @@ export default function PlanPage() {
           </div>
         )}
 
+        {formIssue && <p className="text-sm text-amber-500">{formIssue}</p>}
         {error && <p className="text-sm text-red-500">{error}</p>}
 
-        <div className="flex gap-2">
-          <button className="btn btn-ghost" disabled={busy || tooManyCities || !cleanCities.length}
-            onClick={doQuote}>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn btn-ghost" disabled={busy || !!formIssue} onClick={doQuote}>
             {busy && !quote ? "计算中…" : "查看价格"}
           </button>
-          <button className="btn btn-primary" disabled={busy || !quote || !quote.sufficient}
-            onClick={doGenerate}>
+          <button type="button" className="btn btn-primary"
+            disabled={busy || !quote || !quote.sufficient || !!formIssue} onClick={doGenerate}>
             确认并生成
           </button>
+          <span className="muted self-center text-xs">
+            共 {travelers.count} 人 · {totalDays} 天 ·{" "}
+            {budgetKnown ? `预算 ¥${budgetYuan}` : "预算未定"}
+            <InfoHint text="这是即将提交的核心参数，确认无误后再生成。" />
+          </span>
         </div>
       </section>
     </div>

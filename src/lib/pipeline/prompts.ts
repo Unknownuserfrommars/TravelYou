@@ -1,3 +1,4 @@
+import { isBudgetUnknown } from "@/lib/types/trip";
 import type { TripRequest } from "@/lib/types/trip";
 import type { VerifiedPlace } from "@/lib/providers/place";
 
@@ -108,6 +109,28 @@ export function newNonce(): string {
 
 const PACE_LABEL = { relaxed: "轻松", balanced: "适中", intensive: "紧凑" } as const;
 
+const GROUP_LABEL: Record<string, string> = {
+  solo: "独自", couple: "情侣", friends: "朋友", family: "亲子", with_elderly: "带老人",
+};
+
+/**
+ * 把同行人构成写成模型能直接用的自然语言。
+ * 有儿童或老人时必须点出来——排程要据此降低强度、增加休息。
+ */
+export function describeTravelers(t: TripRequest["travelers"]): string {
+  const parts: string[] = [];
+  if (t.adults) parts.push(`${t.adults} 名成人`);
+  if (t.children) parts.push(`${t.children} 名儿童`);
+  if (t.elderly) parts.push(`${t.elderly} 位老人`);
+  const detail = parts.length ? `（${parts.join(" + ")}）` : "";
+  const hint = t.children
+    ? "，请降低强度、缩短单点停留、优先适合儿童的场所"
+    : t.elderly
+      ? "，请减少跨区移动与步行距离，多留休息时间"
+      : "";
+  return `${t.count} 人${detail}，类型 ${GROUP_LABEL[t.groupType] ?? t.groupType}${hint}`;
+}
+
 export interface SkeletonPromptInput {
   request: TripRequest;
   orderedCities: { cityName: string; dayCount: number; nights: number; poiHighlights: string[] }[];
@@ -143,7 +166,10 @@ export function buildSkeletonPrompt(input: SkeletonPromptInput): string {
       interests: input.request.interests,
       pace: input.request.pace,
       budgetMode: input.request.budgetMode,
-      totalBudgetYuan: Math.round(input.request.totalBudget.amountCents / 100),
+      // 未设预算时给 null 而不是 0/-1，避免模型把它当成「预算为零」
+      totalBudgetYuan: isBudgetUnknown(input.request.totalBudget.amountCents)
+        ? null
+        : Math.round(input.request.totalBudget.amountCents / 100),
       specialRequirements: input.request.specialRequirements ?? "",
       cityHighlights: input.orderedCities.map((c) => ({
         city: c.cityName,
@@ -194,7 +220,7 @@ export function buildDayPrompt(input: DayPromptInput): string {
       return `  第 ${d.dayIndex} 天（${d.date}）${d.theme ? ` 主题：${d.theme}` : ""}${travel}${arrival}${departure}`;
     }),
     `游玩节奏：${PACE_LABEL[input.request.pace]}`,
-    `同行：${input.request.travelers.count} 人，类型 ${input.request.travelers.groupType}`,
+    `同行：${describeTravelers(input.request.travelers)}`,
     "",
     "★ 可选 POI 候选列表（poiId 只能从这里选，不得编造）：",
     ...input.candidates.map((c) => {

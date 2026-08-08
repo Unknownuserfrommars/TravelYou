@@ -78,8 +78,16 @@ export function allocateDays(
 
   const dayCounts = extra.map((e) => e + 1);
 
-  // 单城上限修正，最多迭代 3 轮
-  const cap = Math.ceil(totalDays * 0.6);
+  /**
+   * 单城上限修正：防止某一城独占整个多城行程。
+   *
+   * ★ 上限必须是可满足的，否则会凭空吞掉日期。
+   *   原本写死 ceil(totalDays × 0.6)：单城 3 天行程时 cap = 2，那一天被收走却
+   *   无处可分（只有一座城），于是分配结果只剩 2 天 —— 接着 V-COVER-01 判定
+   *   「第 3 天缺失」，整次生成失败。3 天以上的单城行程全部中招。
+   *   取 max(ceil(totalDays / n), …) 保证上限至少等于平均值，一定分得下去。
+   */
+  const cap = Math.max(Math.ceil(totalDays / n), Math.ceil(totalDays * 0.6));
   for (let round = 0; round < 3; round++) {
     let reclaimed = 0;
     for (let i = 0; i < n; i++) {
@@ -96,7 +104,12 @@ export function allocateDays(
       }
       if (reclaimed === 0) break;
     }
-    if (reclaimed > 0) break; // 全部达上限，无法再分配
+    // 兜底：万一仍分不出去，退还给权重最高的城市。
+    // 日期总数必须恒等于 totalDays —— 少一天就是一次失败的生成。
+    if (reclaimed > 0) {
+      dayCounts[byWeight[0].i] += reclaimed;
+      break;
+    }
   }
 
   return { dayCounts, transitDays, remaining };

@@ -17,7 +17,10 @@ export default function LoginPage() {
     return (
       <div className="panel mx-auto max-w-sm p-6 text-center">
         <h1 className="text-xl font-semibold">当前无需登录</h1>
-        <p className="muted my-4 text-sm">烟雾测试期间已启用统一访客账户。</p>
+        <p className="muted my-4 text-sm">
+          烟雾测试期间无需登录：每位访客自动获得一个独立的匿名账户，
+          额度与行程互不相干。清除浏览器 cookie 即为新访客。
+        </p>
         <Link href="/" className="btn btn-primary inline-block">开始规划</Link>
       </div>
     );

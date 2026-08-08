@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { ErrorBlock, LoadingBlock, useJson } from "@/components/AsyncState";
 
 interface Entry {
   id: string; type: string; typeLabel: string;
@@ -9,22 +9,18 @@ interface Entry {
   metadata: Record<string, unknown>; createdAt: string;
 }
 
+interface CreditsData {
+  available: number;
+  reserved: number;
+  ledger: Entry[];
+}
+
 export default function CreditsPage() {
-  const [data, setData] = useState<{ available: number; reserved: number; ledger: Entry[] } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { data, error, loading, reload } = useJson<CreditsData>("/api/credits");
 
-  useEffect(() => {
-    fetch("/api/credits")
-      .then(async (r) => {
-        const d = await r.json();
-        if (!r.ok) throw new Error(d.error?.message ?? "加载失败");
-        setData(d);
-      })
-      .catch((e) => setError((e as Error).message));
-  }, []);
-
-  if (error) return <p className="text-sm text-red-500">{error}</p>;
-  if (!data) return <p className="muted text-sm">加载中…</p>;
+  if (loading) return <LoadingBlock />;
+  if (error) return <ErrorBlock message={error} onRetry={reload} />;
+  if (!data) return <ErrorBlock message="没有取到账户数据" onRetry={reload} />;
 
   return (
     <div className="space-y-5">
@@ -42,8 +38,8 @@ export default function CreditsPage() {
       </div>
 
       <div className="panel p-4 text-sm">
-        首轮暂未开放在线购买。可通过<Link href="/redeem" className="underline mx-1">兑换码</Link>
-        或联系管理员发放。
+        暂未开放在线购买。可通过<Link href="/redeem" className="underline mx-1">兑换码</Link>
+        补充额度；额度用尽时系统也会自动补足，不会卡住体验。
       </div>
 
       <div>
@@ -70,7 +66,9 @@ export default function CreditsPage() {
               </div>
             );
           })}
-          {!data.ledger.length && <p className="muted p-4 text-sm">暂无记录</p>}
+          {!data.ledger.length && (
+            <p className="muted p-6 text-center text-sm">暂无流水记录</p>
+          )}
         </div>
       </div>
     </div>

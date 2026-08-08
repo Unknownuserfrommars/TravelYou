@@ -1,3 +1,4 @@
+import { isBudgetUnknown } from "@/lib/types/trip";
 import type {
   BudgetAmount, BudgetBreakdown, BudgetCategory, BudgetItem,
   BudgetModeT, CityTier, GroupType, Pace, TripPlan,
@@ -35,6 +36,21 @@ const PACE_FACTOR: Record<Pace, number> = { relaxed: 0.95, balanced: 1.0, intens
 const GROUP_FACTOR: Record<GroupType, number> = {
   solo: 1.0, couple: 1.0, friends: 1.0, family: 1.15, with_elderly: 1.25,
 };
+
+/**
+ * 当地交通的同行系数：有儿童或老人时步行少、打车多、休息多。
+ *
+ * 有人数细分时按占比插值——2 大 1 小的家庭不该和 1 大 1 小按同一系数算。
+ * 端点与上面的固定值一致（全是儿童 → 1.15，全是老人 → 1.25），
+ * 没有细分的老数据仍走固定值。
+ */
+function groupFactorOf(travelers: TripPlan["summary"]["travelers"]): number {
+  const children = travelers.children ?? 0;
+  const elderly = travelers.elderly ?? 0;
+  if (children === 0 && elderly === 0) return GROUP_FACTOR[travelers.groupType];
+  const count = Math.max(1, travelers.count);
+  return 1 + 0.15 * (children / count) + 0.25 * (elderly / count);
+}
 
 const CONTINGENCY_RATE = 0.08;
 
@@ -78,7 +94,7 @@ function variableCosts(plan: TripPlan, mode: BudgetModeT) {
 
   const rate = TRANSIT_RATE[mode];
   const perDayTransit = Math.round(
-    travelers.count * rate.perDay * PACE_FACTOR[plan.summary.pace] * GROUP_FACTOR[travelers.groupType],
+    travelers.count * rate.perDay * PACE_FACTOR[plan.summary.pace] * groupFactorOf(travelers),
   );
   const transit = perDayTransit * plan.days.length;
   const dining = travelers.count * DINING_RATE[mode] * plan.days.length;
@@ -122,7 +138,7 @@ export function computeBudget(plan: TripPlan, mode: BudgetModeT): BudgetBreakdow
   // ── 当地交通 ──
   const rate = TRANSIT_RATE[mode];
   const perDayTransit = Math.round(
-    travelers.count * rate.perDay * PACE_FACTOR[plan.summary.pace] * GROUP_FACTOR[travelers.groupType],
+    travelers.count * rate.perDay * PACE_FACTOR[plan.summary.pace] * groupFactorOf(travelers),
   );
   const localTransitItems: BudgetItem[] = plan.days.map((day) => ({
     label: `第 ${day.dayIndex} 天 ${day.cityName} 当地交通（公交 ${Math.round(rate.transitShare * 100)}% / 打车 ${Math.round(rate.taxiShare * 100)}%）`,
@@ -196,7 +212,10 @@ export function computeBudget(plan: TripPlan, mode: BudgetModeT): BudgetBreakdow
   const estimatedTotalCents = subtotalMid + contingency.subtotalCents;
   const estimatedMinCents = subtotalMin + contingency.subtotalMinCents;
   const estimatedMaxCents = subtotalMax + contingency.subtotalMaxCents;
-  const gapCents = totalBudgetCents - estimatedTotalCents;
+  // 用户没设预算时不做超支判断：gap 归零、不给削减建议，
+  // 只把预计花费如实呈现出来。
+  const budgetUnknown = isBudgetUnknown(totalBudgetCents);
+  const gapCents = budgetUnknown ? 0 : totalBudgetCents - estimatedTotalCents;
 
   return {
     currency: "CNY",
@@ -206,7 +225,7 @@ export function computeBudget(plan: TripPlan, mode: BudgetModeT): BudgetBreakdow
     estimatedMinCents,
     estimatedMaxCents,
     gapCents,
-    cuttableSuggestions: gapCents < 0 ? buildCuttables(plan, mode) : [],
+    cuttableSuggestions: !budgetUnknown && gapCents < 0 ? buildCuttables(plan, mode) : [],
   };
 }
 

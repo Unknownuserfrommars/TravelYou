@@ -15,6 +15,22 @@ export const zTime = z.string().regex(TIME_RE, "时刻须为 HH:mm");
 export const zIso = z.string().datetime();
 
 export const zGroupType = z.enum(["solo", "couple", "friends", "family", "with_elderly"]);
+
+/** 预算填 -1 表示「还没想好」。管线不做超支判断，只给出预计花费。 */
+export const UNKNOWN_BUDGET_CENTS = -1;
+export const isBudgetUnknown = (cents: number) => cents <= 0;
+
+/**
+ * 同行人构成。count 是总人数；adults/children/elderly 是可选的细分，
+ * 用于亲子、带老人这类需要区分的场景（老数据没有细分字段，因此可选）。
+ */
+export const zTravelers = z.object({
+  count: z.number().int().min(1).max(20),
+  adults: z.number().int().min(0).max(20).optional(),
+  children: z.number().int().min(0).max(20).optional(),
+  elderly: z.number().int().min(0).max(20).optional(),
+  groupType: zGroupType,
+});
 export const zPace = z.enum(["relaxed", "balanced", "intensive"]);
 export const zBudgetMode = z.enum(["budget", "balanced", "comfortable"]);
 export const zCityTier = z.enum(["t1", "t1_5", "t2", "t3_plus"]);
@@ -77,10 +93,11 @@ export const zTripSummary = z.object({
   startDate: zDate,
   endDate: zDate,
   totalDays: z.number().int().min(1).max(30),
-  travelers: z.object({ count: z.number().int().min(1).max(20), groupType: zGroupType }),
+  travelers: zTravelers,
   pace: zPace,
   budgetMode: zBudgetMode,
-  totalBudgetCents: z.number().int().positive(),
+  // 允许 -1（用户未设预算），见 UNKNOWN_BUDGET_CENTS
+  totalBudgetCents: z.number().int(),
   estimatedTotalCents: z.number().int(),
   modelPlanId: z.string(),
   generatedAt: z.string(),
@@ -243,7 +260,9 @@ export const zDraftDay = z.object({
   date: zDate,
   cityName: z.string(),
   theme: z.string().nullable().default(null),
-  activities: z.array(zDraftActivity).min(1),
+  // 允许为空：返程当天可能真的排不下活动（火车/航班时间窗压缩后）。
+  // 用 .min(1) 会让这一天解析失败被丢弃，进而触发 V-COVER-01「第 N 天缺失」硬失败。
+  activities: z.array(zDraftActivity),
   notes: z.array(z.string()).default([]),
 });
 
@@ -291,12 +310,11 @@ export const zTripRequest = z
       .array(z.object({ name: z.string().min(1).max(30), order: z.number().int().min(0) }))
       .min(1)
       .max(30),
-    travelers: z.object({
-      count: z.number().int().min(1).max(20),
-      groupType: zGroupType,
-    }),
+    travelers: zTravelers,
     totalBudget: z.object({
-      amountCents: z.number().int().positive(),
+      // 正数 = 具体预算；UNKNOWN_BUDGET_CENTS(-1) = 用户未设预算
+      amountCents: z.number().int()
+        .refine((v) => v === UNKNOWN_BUDGET_CENTS || v > 0, "预算须为正数，或 -1 表示未设定"),
       currency: z.literal("CNY"),
     }),
     interests: z.array(z.string()).max(10).default([]),
@@ -307,7 +325,21 @@ export const zTripRequest = z
   .refine((r) => r.endDate >= r.startDate, {
     message: "结束日期不能早于开始日期",
     path: ["endDate"],
-  });
+  })
+  // 细分人数必须与总人数一致，否则预算与排程会按错误的人数计算
+  .refine((r) => {
+    const { count, adults, children, elderly } = r.travelers;
+    if (adults === undefined && children === undefined && elderly === undefined) return true;
+    return (adults ?? 0) + (children ?? 0) + (elderly ?? 0) === count;
+  }, { message: "成人 + 儿童 + 老人之和必须等于总人数", path: ["travelers", "count"] })
+  .refine((r) => r.travelers.groupType !== "solo" || r.travelers.count === 1,
+    { message: "「独自」只能是 1 人", path: ["travelers", "groupType"] })
+  .refine((r) => r.travelers.groupType !== "couple" || r.travelers.count === 2,
+    { message: "「情侣」只能是 2 人", path: ["travelers", "groupType"] })
+  .refine((r) => r.travelers.groupType !== "family" || (r.travelers.children ?? 0) > 0,
+    { message: "「亲子」需要至少 1 名儿童", path: ["travelers", "children"] })
+  .refine((r) => r.travelers.groupType !== "with_elderly" || (r.travelers.elderly ?? 0) > 0,
+    { message: "「带老人」需要至少 1 位老人", path: ["travelers", "elderly"] });
 
 export type GeoPoint = z.infer<typeof zGeoPoint>;
 export type BudgetAmount = z.infer<typeof zBudgetAmount>;

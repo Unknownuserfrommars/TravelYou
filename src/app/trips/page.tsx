@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { EmptyBlock, ErrorBlock, LoadingBlock, useJson } from "@/components/AsyncState";
 
 interface Row {
   id: string; title: string; startDate: string; endDate: string; totalDays: number;
@@ -13,34 +13,24 @@ const MODE_LABEL: Record<string, string> = { budget: "穷游", balanced: "均衡
 const PLAN_LABEL: Record<string, string> = { quick: "快速", premium: "精品" };
 
 export default function TripsPage() {
-  const [rows, setRows] = useState<Row[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    fetch("/api/itineraries")
-      .then(async (r) => {
-        const d = await r.json();
-        if (!r.ok) throw new Error(d.error?.message ?? "加载失败");
-        setRows(d.itineraries);
-      })
-      .catch((e) => setError((e as Error).message));
-  }, []);
-
-  if (error) return <p className="text-sm text-red-500">{error}</p>;
-  if (!rows) return <p className="muted text-sm">加载中…</p>;
-  if (!rows.length) {
-    return (
-      <div className="panel p-6 text-center">
-        <p className="muted mb-4 text-sm">还没有生成过行程。</p>
-        <Link href="/" className="btn btn-primary inline-block">去规划</Link>
-      </div>
-    );
-  }
+  const { data, error, loading, reload } = useJson<{ itineraries: Row[] }>("/api/itineraries");
 
   return (
     <div className="space-y-3">
       <h1 className="text-xl font-semibold">我的行程</h1>
-      {rows.map((r) => (
+
+      {loading && <LoadingBlock />}
+      {!loading && error && <ErrorBlock message={error} onRetry={reload} />}
+
+      {!loading && !error && !data?.itineraries.length && (
+        <EmptyBlock
+          title="还没有生成过行程"
+          hint="填一次出行需求就能生成第一份可执行的多城行程。"
+          action={<Link href="/" className="btn btn-primary inline-block">去规划</Link>}
+        />
+      )}
+
+      {!loading && !error && data?.itineraries.map((r) => (
         <Link key={r.id} href={`/trips/${r.id}`} className="panel block p-4 hover:opacity-80">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <strong>{r.title}</strong>
@@ -50,7 +40,7 @@ export default function TripsPage() {
             {r.startDate} → {r.endDate} · {r.totalDays} 天 · {r.cities.join(" → ")}
           </p>
           <p className="muted mt-1 text-xs">
-            {PLAN_LABEL[r.modelPlanId] ?? r.modelPlanId}档 · {MODE_LABEL[r.budgetMode]} ·
+            {PLAN_LABEL[r.modelPlanId] ?? r.modelPlanId}档 · {MODE_LABEL[r.budgetMode] ?? r.budgetMode} ·
             预计 ¥{Math.round(r.estimatedTotalCents / 100)}
           </p>
         </Link>
