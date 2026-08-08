@@ -274,3 +274,72 @@ test("拿不到步行距离时不猜 —— 宁可少说一行", () => {
   });
   assert.equal(teaser.includes("步行约"), false);
 });
+
+// ── ⑦ 闭环：反馈真的改变后面的盒子 ──
+
+test("★★ 「太折腾」之后，同一个体验的 Fit 必须下降", async () => {
+  const { scoreFit } = await import("@/lib/experience/fit");
+  const exp = {
+    id: "x", domain: "outdoor" as const, title: "远处的山", modality: "",
+    window: { kind: "always" } as const, facts: { 建议时长小时: 3 },
+    anchors: [{ lng: 120.5, lat: 30.45 }],
+    value: { rarity: 0, uniqueness: 0, seasonality: 0, timeScarcity: 0, score: 0 },
+    trust: { source: "amap" as const, confidence: 0.85, fetchedAt: NOW, sponsored: false },
+  };
+  const ctx = { routeAnchors: [{ name: "杭州", location: { lng: 120.15, lat: 30.27 } }] };
+
+  const before = scoreFit(exp, dnaWith(), ctx);
+  // learnFromRejection 对「太折腾」做的正是这两步
+  const after = scoreFit(exp, dnaWith({
+    behavior: { detourTolerance: 0.3, comfortNeed: 0.7 },
+  }), ctx);
+
+  assert.ok(after.score < before.score,
+    `怕折腾之后同一个远处体验该掉分，实际 ${before.score} → ${after.score}。`
+    + "如果这里不变，画像里写的「太折腾」就是空转的");
+});
+
+test("不怕折腾的人，同一个体验的 Fit 反而更高", async () => {
+  const { scoreFit } = await import("@/lib/experience/fit");
+  const exp = {
+    id: "x", domain: "outdoor" as const, title: "远处的山", modality: "",
+    window: { kind: "always" } as const, facts: { 建议时长小时: 3 },
+    anchors: [{ lng: 120.5, lat: 30.45 }],
+    value: { rarity: 0, uniqueness: 0, seasonality: 0, timeScarcity: 0, score: 0 },
+    trust: { source: "amap" as const, confidence: 0.85, fetchedAt: NOW, sponsored: false },
+  };
+  const ctx = { routeAnchors: [{ name: "杭州", location: { lng: 120.15, lat: 30.27 } }] };
+
+  const neutral = scoreFit(exp, dnaWith(), ctx);
+  const tough = scoreFit(exp, dnaWith({
+    behavior: { detourTolerance: 0.9, comfortNeed: 0.2 },
+  }), ctx);
+  assert.ok(tough.score > neutral.score);
+});
+
+test("★ 分级会随画像改变 —— 怕折腾之后，轻松的那个顶上主盒位", () => {
+  const plan = planWith([day(1, [
+    // 一个要走很远的（远离锚点），一个就在旁边的
+    activity({ order: 1, startTime: "09:00", category: "风景名胜",
+      location: { lng: 121.5, lat: 31.2 }, durationMinutes: 360 }),
+    activity({ order: 2, startTime: "14:00", category: "风景名胜",
+      location: { lng: 120.16, lat: 30.28 }, durationMinutes: 90 }),
+    activity({ order: 3, startTime: "17:00", category: "风景名胜",
+      location: { lng: 121.4, lat: 31.1 }, durationMinutes: 300 }),
+  ])]);
+
+  const tough = buildSchedule(plan, dnaWith({
+    behavior: { detourTolerance: 0.9, comfortNeed: 0.2 },
+  }));
+  const afraid = buildSchedule(plan, dnaWith({
+    behavior: { detourTolerance: 0.2, comfortNeed: 0.9 },
+  }));
+
+  const mainOrders = (r: typeof tough) => r.boxes.filter((b) => b.tier === "main")
+    .map((b) => (b.primaryRef.kind === "activity" ? b.primaryRef.order : -1)).sort();
+
+  assert.ok(mainOrders(afraid).includes(2),
+    "怕折腾的人，就在旁边那个短行程必须进主盒位");
+  assert.notDeepEqual(mainOrders(tough), mainOrders(afraid),
+    "两种画像下的主盒不该一模一样，否则学习没有生效");
+});

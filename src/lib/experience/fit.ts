@@ -213,9 +213,10 @@ export function scoreFit(
 
   // 接驳时间用铁路系数估（保守），再加上体验本身的时长
   const accessMinutes = detourMeters > 0 ? estimateRailMinutes(detourMeters) : 0;
-  const ownMinutes = numericFact(exp, "历时小时") != null
-    ? Math.round((numericFact(exp, "历时小时") as number) * 60)
-    : (numericFact(exp, "建议时长小时") ?? 0) * 60;
+  const ownMinutes = numericFact(exp, "历时分钟")
+    ?? (numericFact(exp, "历时小时") != null
+      ? Math.round((numericFact(exp, "历时小时") as number) * 60)
+      : (numericFact(exp, "建议时长小时") ?? 0) * 60);
   const extraMinutes = Math.round(accessMinutes + ownMinutes);
 
   // 单人成本：卡片上展示的是「为它多花多少」，人数由行程层另算。
@@ -246,12 +247,23 @@ export function scoreFit(
   // ── 组合价值 ──
   const comboValue = comboValueOf(exp, ctx.pool ?? []);
 
+  /**
+   * ★ 怕折腾的人，同样的绕路与耗时要罚得更重。
+   *
+   *   这两个系数是「学习」真正生效的地方：盲盒里用户点了「太折腾」，
+   *   我们把 detourTolerance 调低、comfortNeed 调高 —— 如果这里不读它们，
+   *   那个学习就是空转的（写进画像但不影响任何排序）。
+   *   0.5 为中性，系数落在 0.5–1.5。
+   */
+  const detourFactor = 1 + (0.5 - (dna.behavior.detourTolerance ?? 0.5));
+  const effortFactor = 1 + ((dna.behavior.comfortNeed ?? 0.5) - 0.5);
+
   const gain = interestMatch * WEIGHTS.interestMatch
     + novelty * WEIGHTS.novelty
     + rarityAffinity * WEIGHTS.rarityAffinity
     + comboValue * WEIGHTS.comboValue;
-  const loss = detourPenalty * WEIGHTS.detourPenalty
-    + costPenalty * WEIGHTS.costPenalty;
+  const loss = detourPenalty * detourFactor * WEIGHTS.detourPenalty
+    + costPenalty * effortFactor * WEIGHTS.costPenalty;
 
   const score = Math.round(100 * clamp01(gain - loss));
 

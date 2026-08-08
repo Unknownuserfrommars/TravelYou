@@ -68,6 +68,8 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
   const [busy, setBusy] = useState<string | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
   const [known, setKnown] = useState<Record<string, boolean>>({});
+  /** 上一次反馈让后面多少个盒子发生了变化 —— 闭环的可见证据 */
+  const [adjusted, setAdjusted] = useState<number>(0);
 
   const load = useCallback(async () => {
     try {
@@ -98,6 +100,7 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
       });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error?.message ?? "开盒失败");
+      if (typeof d.adjustedBoxes === "number") setAdjusted(d.adjustedBoxes);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "开盒失败");
@@ -136,6 +139,14 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
             交通信息 →
           </Link>
         </p>
+
+        {/* ★ 闭环的可见证据：你的反馈真的改变了后面的盒子 */}
+        {adjusted > 0 && (
+          <div className="panel mt-3 p-3 text-sm">
+            ✅ 已根据你刚才的反馈调整了后面 <strong>{adjusted}</strong> 个还没开的盒子。
+            <span className="muted">（已经开过的不会动 —— 那是历史）</span>
+          </div>
+        )}
       </div>
 
       {[...byDay.entries()].sort((a, b) => a[0] - b[0]).map(([dayIndex, boxes]) => (

@@ -297,7 +297,7 @@ export function recordReaction(
     wasKnownBefore: boolean;
     reason?: RejectReason | null;
   },
-): BoxReaction {
+): BoxReaction & { adjustedBoxes: number } {
   const row = get<{ user_id: string; opened_at: string | null }>(
     `select t.user_id, b.opened_at from mystery_boxes b
        join mystery_trips t on t.id = b.trip_id where b.id = ?`,
@@ -320,8 +320,51 @@ export function recordReaction(
   run("update mystery_boxes set reaction_json = ? where id = ?",
     JSON.stringify(reaction), boxId);
 
-  if (reaction.reason) learnFromRejection(userId, reaction.reason);
-  return reaction;
+  let adjusted = 0;
+  if (reaction.reason) {
+    learnFromRejection(userId, reaction.reason);
+    // ★ 闭环的最后一环：画像变了，**后面还没开的盒子**立刻重算
+    adjusted = rescoreUnopenedBoxes(userId, boxId);
+  }
+  return { ...reaction, adjustedBoxes: adjusted };
+}
+
+/**
+ * 用最新的画像重算**还没开**的盒子。
+ *
+ * ★ 只动没开的。已经开过的是历史 —— 改它等于篡改用户看过的东西，
+ *   而且开盒时刻是 Discovery Hit 的测量点，不能事后移动。
+ *
+ * 重算两件事：Fit 分，以及由它决定的 main/side 分级。
+ * 于是「太折腾」之后，步行多、耗时长的盒会掉出主盒位，轻松的顶上来。
+ */
+export function rescoreUnopenedBoxes(userId: string, boxId: string): number {
+  const meta = get<{ trip_id: string; itinerary_id: string; user_id: string }>(
+    `select b.trip_id, t.itinerary_id, t.user_id from mystery_boxes b
+       join mystery_trips t on t.id = b.trip_id where b.id = ?`,
+    boxId,
+  );
+  if (!meta || meta.user_id !== userId) return 0;
+
+  const plan = loadPlan(meta.itinerary_id);
+  const dna = loadDNA(userId); // ★ 已经被 learnFromRejection 更新过
+  const fresh = buildSchedule(plan, dna);
+  const byRef = new Map(fresh.boxes.map((b) => [encodeRef(b.primaryRef), b]));
+
+  const rows = all<BoxRow>(
+    "select * from mystery_boxes where trip_id = ? and opened_at is null", meta.trip_id,
+  );
+
+  let changed = 0;
+  for (const row of rows) {
+    const next = byRef.get(row.primary_ref);
+    if (!next) continue;
+    if (next.fitScore === row.fit_score && next.tier === row.tier) continue;
+    run("update mystery_boxes set fit_score = ?, tier = ? where id = ?",
+      next.fitScore, next.tier, row.id);
+    changed++;
+  }
+  return changed;
 }
 
 /**
