@@ -24,7 +24,7 @@ export function countyAdminTypeLabel(candidate: AreaOption): string {
   if (/特区$/u.test(name)) return "特区";
   if (/旗$/u.test(name)) return "旗";
   if (/市$/u.test(name)) return "县级市";
-  if (/区$/u.test(name)) return "市辖区 ≠ 主城区";
+  if (/区$/u.test(name)) return "市辖区";
   if (/县$/u.test(name)) return "县";
   return "县级行政区";
 }
@@ -334,13 +334,17 @@ export function searchCities(query: string, limit = 12, includeAreaMatches = tru
   return searchCityOptions(CITY_OPTIONS, query, limit, includeAreaMatches);
 }
 
-/** 目的地一级菜单只返回地级行政区（以及无地级父节点的行政区划特例）。 */
+/**
+ * 目的地菜单仍只返回地级行政区（以及无地级父节点的行政区划特例）。
+ * 有搜索词时可以通过下属县级行政区命中其上级，并用 matchedArea 标出命中的二级项；
+ * 县级行政区本身不会被提升为一级选项。
+ */
 export function searchAdministrativeCities(
   query: string,
   limit = 12,
-  _includeAreaMatches = false,
+  includeAreaMatches = true,
 ): CityOption[] {
-  return searchCityOptions(ADMINISTRATIVE_CITY_OPTIONS, query, limit, false);
+  return searchCityOptions(ADMINISTRATIVE_CITY_OPTIONS, query, limit, includeAreaMatches);
 }
 
 export function geocodeScope(cityCode: string | undefined, areaName: string): string {

@@ -27,6 +27,15 @@ export interface CandidateSegment {
   costCents: number;
   seatName: string | null;
   note: string | null;
+  /** 县级行政区到车站/机场的接驳不是盲盒主行程。 */
+  role?: "main" | "additional";
+  distanceMeters?: number;
+  /** "test" 用于盲盒试跑抽出来的票，与真实售卖数据区分开 */
+  sourceType?: "live" | "estimate" | "seed" | "test";
+  provider?: string;
+  fetchedAt?: string;
+  accessMode?: "walking" | "transit" | "taxi";
+  costEstimated?: boolean;
 }
 
 export interface RouteCandidate {
@@ -83,6 +92,10 @@ export interface StrategyContext {
    *   也不能因为「综合成本更低」就悄悄让他坐上飞机。
    */
   avoidModes?: IntercityMode[];
+  /** 县域内站点核验时禁止偷偷扩展到邻近机场；失败后由上层显式改查地级枢纽。 */
+  allowNearbyAirport?: boolean;
+  /** 逐个核验具体枢纽时只查直达，避免每个站点重复展开同一批跨城换乘查询。 */
+  allowRailTransfers?: boolean;
 }
 
 export interface StrategyResult {

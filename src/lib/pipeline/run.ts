@@ -34,6 +34,7 @@ import {
 import { STAY_RATE, computeBudget, roomsFor } from "./rebudget";
 import { hasFatal, needsRepair, validateAndFix, type ValidateContext } from "./validate";
 import { critiquePlan } from "./critic";
+import { checkDayLastBus, lastBusMessage } from "./last-bus";
 import { loadDNA } from "@/lib/profile/store";
 import { loadExcitedExperiences } from "@/lib/experience/store";
 import { findCity, geocodeScope } from "@/lib/cities";
@@ -761,6 +762,31 @@ async function buildPlan(
         provider: routeProvider,
         fetchedAt,
       });
+    }
+  }
+
+  // ── 末班车检查 ──
+  //
+  // ★ 「确定性负责安全」里最实在的一条：活动 22:40 结束、末班车 22:15 收班，
+  //   用户到了现场才发现就晚了。只查**收得晚**的那几天，白天结束的没有风险，
+  //   为它花配额纯属浪费（高德对个人开发者有 QPS 限制）。
+  for (const day of days) {
+    try {
+      const segment = citySegments.find((s) => s.cityName === day.cityName);
+      const result = await checkDayLastBus(day, segment);
+      if (!result) continue;
+      const message = lastBusMessage(result);
+      if (!message) continue;
+      warnings.push({
+        code: "W-LASTBUS",
+        // 查不到只是提醒，确定赶不上才是警告 —— 两者不能混为一谈
+        severity: result.check.unknown ? "info" : "warn",
+        message,
+        refType: "day",
+        refId: String(day.dayIndex),
+      });
+    } catch {
+      // 末班车查不到不该让整次生成失败
     }
   }
 

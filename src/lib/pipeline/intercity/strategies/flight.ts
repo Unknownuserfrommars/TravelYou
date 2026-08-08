@@ -180,7 +180,7 @@ export const flightStrategy: RouteStrategy = {
     }
 
     // ── 邻近机场：只在没拿到直飞时扩搜，避免无谓消耗配额 ──
-    if (candidates.length === 0) {
+    if (candidates.length === 0 && ctx.allowNearbyAirport !== false) {
       const originAlts = [
         ...(originHasAirport ? [null] : []),
         ...nearbyAirportCities(

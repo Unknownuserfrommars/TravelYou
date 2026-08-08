@@ -15,6 +15,8 @@ export const CITY_IATA: Record<string, string> = {
   银川: "INC", 呼和浩特: "HET", 太原: "TYN", 合肥: "HFE", 南昌: "KHN",
   温州: "WNZ", 宁波: "NGB", 无锡: "WUX", 珠海: "ZUH", 桂林: "KWL",
   丽江: "LJG", 大理: "DLU", 张家界: "DYG", 敦煌: "DNH", 喀什: "KHG",
+  // 县级行政区内的运输机场；漠河古莲机场已列入民航局 2025-12-31 运输机场名录。
+  漠河: "OHE",
   香港: "HKG", 澳门: "MFM", 台北: "TPE",
 };
 

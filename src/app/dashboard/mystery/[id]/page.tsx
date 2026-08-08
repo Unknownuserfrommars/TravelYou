@@ -26,6 +26,24 @@ const REJECT_REASONS = [
   ["just_curious", "没什么，就是想看另一个"],
 ] as const;
 
+function BackButton() {
+  function goBack() {
+    try {
+      const previous = new URL(document.referrer);
+      if (previous.origin === window.location.origin
+        && previous.pathname === "/dashboard/mystery") {
+        window.history.back();
+        return;
+      }
+    } catch {
+      // 直接打开详情页时没有可用的站内来源，退回固定的上一级。
+    }
+    window.location.assign("/dashboard/mystery");
+  }
+
+  return <button type="button" className="btn btn-ghost mb-4" onClick={goBack}>返回</button>;
+}
+
 interface BoxItem {
   title: string; category: string;
   startTime: string | null; durationMinutes: number | null;
@@ -75,6 +93,11 @@ function amountText(amount: BudgetAmount): string {
   return amount.kind === "exact"
     ? yuan(amount.cents)
     : `${yuan(amount.minCents)}–${yuan(amount.maxCents)}`;
+}
+
+function distance(meters: number | undefined): string {
+  if (meters == null) return "";
+  return meters < 1_000 ? `${Math.round(meters)} 米` : `${(meters / 1_000).toFixed(1)} 公里`;
 }
 
 export default function MysteryPage({ params }: { params: Promise<{ id: string }> }) {
@@ -151,6 +174,7 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
   if (error) {
     return (
       <main className="mx-auto w-full max-w-3xl px-4 py-8">
+        <BackButton />
         <p className="text-sm" style={{ color: "var(--danger, #dc2626)" }}>{error}</p>
         <button className="btn btn-ghost mt-3" onClick={() => { setError(null); void load(); }}>重试</button>
       </main>
@@ -158,7 +182,12 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
   }
 
   if (!view) {
-    return <main className="mx-auto w-full max-w-3xl px-4 py-8"><p className="muted">加载中…</p></main>;
+    return (
+      <main className="mx-auto w-full max-w-3xl px-4 py-8">
+        <BackButton />
+        <p className="muted">加载中…</p>
+      </main>
+    );
   }
 
   const byDay = new Map<number, BoxView[]>();
@@ -169,6 +198,7 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
 
   return (
     <main className="mx-auto w-full max-w-3xl px-4 py-8">
+      <BackButton />
       <div className="mb-6">
         <h1 className="text-xl font-semibold tracking-tight">盲盒旅行</h1>
         <p className="muted mt-1 text-sm">
@@ -214,6 +244,8 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
         <div className="mt-3 space-y-3">
           {view.transport.legs.map((leg) => {
             const ticket = leg.ticket;
+            const accessSegments = ticket.segments.filter((segment) =>
+              segment.kind === "ground" && segment.role === "additional");
             return (
               <div key={leg.legIndex} className="border-t pt-3 text-sm"
                 style={{ borderColor: "var(--border)" }}>
@@ -227,8 +259,37 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
                   {ticket.departTime && ticket.arriveTime
                     ? ` · ${ticket.departTime}–${ticket.arriveTime}` : ""}
                   {ticket.seatName ? ` · ${ticket.seatName}` : ""}
-                  {` · ${duration(ticket.durationMinutes)}`}
+                  {` · 全程 ${duration(ticket.durationMinutes)}`}
                 </p>
+                {ticket.fromStation && ticket.toStation && (
+                  <p className="muted mt-1 text-xs">
+                    主交通站点：{ticket.fromStation} → {ticket.toStation}
+                  </p>
+                )}
+                {accessSegments.map((segment, accessIndex) => (
+                  <div key={`${leg.legIndex}-access-${accessIndex}`}
+                    className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                    <p className="font-medium">附加行程 · 不计入盲盒主要行程</p>
+                    <p className="mt-1">
+                      {segment.fromName} → {segment.toName}
+                      {segment.accessMode === "walking" ? " · 步行"
+                        : segment.accessMode === "transit" ? " · 公共交通" : " · 驾车/网约车"}
+                    </p>
+                    <p className="mt-1 tabular-nums">
+                      {segment.departTime}–{segment.arriveTime}
+                      {segment.distanceMeters != null ? ` · ${distance(segment.distanceMeters)}` : ""}
+                      {` · ${duration(segment.durationMinutes)}`}
+                      {segment.costCents != null
+                        ? ` · ${segment.costEstimated ? "约 " : ""}${yuan(segment.costCents)}` : ""}
+                    </p>
+                    <p className="mt-1 text-amber-800">
+                      距离与耗时：{segment.provider === "amap" ? "高德路径数据" : "估算"}
+                      {segment.costEstimated ? "；费用为估算" : "；费用来自路径结果"}
+                      {segment.fetchedAt
+                        ? `；数据时间 ${new Date(segment.fetchedAt).toLocaleString("zh-CN")}` : ""}
+                    </p>
+                  </div>
+                ))}
                 {ticket.flightFare ? (
                   <div className="mt-2 rounded-lg bg-[var(--bg)] p-3 text-xs">
                     <p className="font-medium">含税价 {yuan(ticket.flightFare.totalCents)}</p>
@@ -244,12 +305,15 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
                     {ticket.amount.kind === "exact"
                       && ticket.amount.cents !== ticket.flightFare.totalCents && (
                       <p className="muted mt-1">
-                        含机场接驳的全段费用约 {yuan(ticket.amount.cents)}。
+                        含附加接驳的全段费用约 {yuan(ticket.amount.cents)}。
                       </p>
                     )}
                   </div>
                 ) : (
-                  <p className="mt-2 text-sm">票价 {amountText(ticket.amount)}</p>
+                  <p className="mt-2 text-sm">
+                    {accessSegments.length ? "含附加接驳的全段费用 " : "票价 "}
+                    {amountText(ticket.amount)}
+                  </p>
                 )}
                 {ticket.availability && <p className="muted mt-1 text-xs">余票：{ticket.availability}</p>}
                 {ticket.bookingUrl && view.transport.confirmed && (

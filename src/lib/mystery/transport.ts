@@ -36,6 +36,14 @@ export interface MysteryTicketSegment {
   durationMinutes: number;
   seatName: string | null;
   note: string | null;
+  role?: "main" | "additional";
+  distanceMeters?: number;
+  costCents?: number;
+  sourceType?: SourceType;
+  provider?: string;
+  fetchedAt?: string;
+  accessMode?: "walking" | "transit" | "taxi";
+  costEstimated?: boolean;
 }
 
 export interface MysteryTicketOption {
@@ -146,6 +154,7 @@ export function routeCandidateTicket(
     .filter((seat): seat is string => Boolean(seat));
   const availability = options.map((option) => option.availability).filter(Boolean).join("；") || null;
   const bookingUrl = options.find((option) => option.bookingUrl)?.bookingUrl ?? null;
+  const transportSegments = candidate.segments.filter((segment) => segment.kind !== "ground");
   const sourceType: SourceType = options.some((option) => option.sourceType === "live")
     ? "live"
     : primary?.sourceType ?? "estimate";
@@ -179,8 +188,8 @@ export function routeCandidateTicket(
     provider: candidate.provider,
     fetchedAt: candidate.fetchedAt,
     bookingUrl,
-    fromStation: candidate.segments[0]?.fromName ?? primary?.fromStation ?? null,
-    toStation: candidate.segments.at(-1)?.toName ?? primary?.toStation ?? null,
+    fromStation: transportSegments[0]?.fromName ?? primary?.fromStation ?? null,
+    toStation: transportSegments.at(-1)?.toName ?? primary?.toStation ?? null,
     seatName: [...new Set(seats)].join(" + ") || (primary?.seatName ?? null),
     availability,
     note: candidate.note,
@@ -194,6 +203,14 @@ export function routeCandidateTicket(
       durationMinutes: segment.durationMinutes,
       seatName: segment.seatName,
       note: segment.note,
+      role: segment.role,
+      distanceMeters: segment.distanceMeters,
+      costCents: segment.costCents,
+      sourceType: segment.sourceType,
+      provider: segment.provider,
+      fetchedAt: segment.fetchedAt,
+      accessMode: segment.accessMode,
+      costEstimated: segment.costEstimated,
     })),
     flightFare,
   };

@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { MysteryTicketOption, MysteryTransportDraw } from "@/lib/mystery/transport";
 import type { MysteryTrialPool } from "@/lib/mystery/trial";
+import type { RouteInfo } from "@/lib/providers/place";
 
 const dir = mkdtempSync(path.join(tmpdir(), "m48-mystery-trial-"));
 process.env.M48_DB_PATH = path.join(dir, "trial.db");
@@ -43,6 +44,21 @@ const draw: MysteryTransportDraw = {
     { legIndex: 1, fromCity: "北京", toCity: "上海", departDate: "2026-09-05", ticket: pool.routes[0].inbound[0] },
   ],
 };
+
+function route(durationMinutes: number, distanceMeters: number, fareCents?: number): RouteInfo {
+  return {
+    durationMinutes, distanceMeters, fareCents,
+    sourceType: "live", provider: "amap", fetchedAt: "2026-08-09T00:00:00.000Z",
+  };
+}
+
+test("县域站点接驳优先可行的步行/公交，否则使用驾车", async () => {
+  const { chooseCountyAccessRoute } = await import("@/lib/mystery/trial");
+  assert.equal(chooseCountyAccessRoute(route(25, 1_800), route(20, 5_000), route(12, 4_500))?.mode, "walking");
+  assert.equal(chooseCountyAccessRoute(route(50, 4_000), route(45, 18_000, 500), route(20, 16_000))?.mode, "transit");
+  assert.equal(chooseCountyAccessRoute(null, route(120, 40_000), route(35, 36_000))?.mode, "taxi");
+  assert.equal(chooseCountyAccessRoute(null, null, null), null);
+});
 
 async function setup() {
   const db = await import("@/lib/db");

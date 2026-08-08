@@ -94,12 +94,13 @@ export default function MysteryListPage() {
     setCreating(true);
     setError(null);
     try {
+      const destination = returnPlace.cityName ? returnPlace : origin;
       const response = await fetch("/api/mystery/trials", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          originCity: scopedName(origin),
-          returnCity: returnPlace.cityName ? scopedName(returnPlace) : scopedName(origin),
+          origin,
+          returnPlace: destination,
           departDate,
           returnDate,
           budgetCents: Math.round(budgetYuan * 100),
@@ -167,7 +168,9 @@ export default function MysteryListPage() {
                   ? { cityName: selected.name, cityCode: selected.code }
                   : { cityName: next };
                 setOrigin(value);
-                if (selected) setPicker({ target: "origin", city: selected, value: null });
+                if (selected) setPicker({
+                  target: "origin", city: selected, value: selected.matchedArea ?? null,
+                });
               }}
             />
             {origin.cityName && (
@@ -190,7 +193,9 @@ export default function MysteryListPage() {
                   ? { cityName: selected.name, cityCode: selected.code }
                   : { cityName: next };
                 setReturnPlace(value);
-                if (selected) setPicker({ target: "return", city: selected, value: null });
+                if (selected) setPicker({
+                  target: "return", city: selected, value: selected.matchedArea ?? null,
+                });
               }}
             />
             {returnPlace.cityName && (

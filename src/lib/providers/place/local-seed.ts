@@ -8,7 +8,8 @@ import {
 import type { GeoPoint } from "@/lib/types/trip";
 import { findSeedCity, SEED_CITY_NAMES } from "./seed-data";
 import type {
-  CityLocation, CityRouteMode, PlaceProvider, RouteInfo, StayArea, VerifiedPlace,
+  CityLocation, CityRouteContext, CityRouteMode, PlaceProvider, RouteInfo, StayArea,
+  TransportHub, VerifiedPlace,
 } from "./types";
 
 /**
@@ -59,7 +60,21 @@ export class LocalSeedPlaceProvider implements PlaceProvider {
     }));
   }
 
-  async getCityRoute(from: GeoPoint, to: GeoPoint, mode: CityRouteMode): Promise<RouteInfo> {
+  async findTransportHub(_name: string, _scope?: CityLocation): Promise<TransportHub | null> {
+    // 离线种子不维护全国车站/机场坐标，不能伪装成已核验站点。
+    return null;
+  }
+
+  async searchTransportHubs(_scope: CityLocation, _limit: number): Promise<TransportHub[]> {
+    return [];
+  }
+
+  async getCityRoute(
+    from: GeoPoint,
+    to: GeoPoint,
+    mode: CityRouteMode,
+    _context?: CityRouteContext,
+  ): Promise<RouteInfo> {
     const distanceMeters = haversine(from, to);
     return {
       distanceMeters,

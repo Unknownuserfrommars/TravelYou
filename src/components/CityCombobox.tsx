@@ -2,7 +2,8 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  findAdministrativeLevelOne, findCity, searchAdministrativeCities, searchCities, type CityOption,
+  countyAdminTypeLabel, findAdministrativeCity, findCity, searchAdministrativeCities,
+  searchCities, type CityOption,
 } from "@/lib/cities";
 
 /**
@@ -37,8 +38,8 @@ export function CityCombobox({
 
   const matches = useMemo<CityOption[]>(
     () => administrativeHierarchy
-      // 一级菜单绝不搜索或展示县级命中；县级单位只能在选中地级市后进入二级菜单。
-      ? searchAdministrativeCities(open ? query : value, 15, false)
+      // 搜索县级行政区时仍返回它的地级父项，并通过 matchedArea 预选二级菜单。
+      ? searchAdministrativeCities(open ? query : value, 15, true)
       : searchCities(open ? query : value, 15, includeAreaMatches),
     [query, value, open, includeAreaMatches, administrativeHierarchy],
   );
@@ -70,7 +71,7 @@ export function CityCombobox({
       return;
     }
     const exact = administrativeHierarchy
-      ? findAdministrativeLevelOne(trimmed)
+      ? findAdministrativeCity(trimmed)
       : findCity(trimmed);
     if (exact) commit(exact);
     else setQuery(value);
@@ -131,12 +132,20 @@ export function CityCombobox({
               onClick={() => commit(city)}
             >
               <span className="min-w-0">
-                <span className="block truncate">{city.officialName}</span>
-                {city.matchedArea && (
-                  <span className="text-xs text-[var(--accent)]">匹配区县：{city.matchedArea.name}</span>
-                )}
+                <span className="block truncate">
+                  {city.matchedArea
+                    ? `${city.officialName} → ${city.matchedArea.name}`
+                    : city.officialName}
+                </span>
+                <span className={`block text-xs ${city.matchedArea ? "text-[var(--accent)]" : "muted"}`}>
+                  {city.matchedArea
+                    ? `${city.provinceName} · ${countyAdminTypeLabel(city.matchedArea)} · 行政区划代码 ${city.matchedArea.code}`
+                    : `${city.region} · 行政区划代码 ${city.code}`}
+                </span>
               </span>
-              <span className="muted shrink-0 text-xs">{city.region}</span>
+              {city.matchedArea && (
+                <span className="muted shrink-0 text-xs">地级代码 {city.code}</span>
+              )}
             </li>
           ))}
           {matches.length === 0 && (

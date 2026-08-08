@@ -9,6 +9,7 @@ import {
 } from "@/lib/types/trip";
 import { buildFallbackPool, pickFallback, type FallbackCandidate } from "./fallback";
 import { buildSchedule } from "./schedule";
+import { checkDayLastBus } from "@/lib/pipeline/last-bus";
 import { extractFacts, safeTeaser } from "./teaser";
 import {
   decodeRef, encodeRef, zBoxReaction,
@@ -118,6 +119,27 @@ export async function createMysteryTrip(userId: string, itineraryId: string): Pr
   const transportDraw = drawTransport(transportPool);
   const takenFallbacks = new Set<string>();
 
+  /**
+   * ★ 末班车必须在事务外先算好 —— `tx()` 是同步的，await 进不去。
+   *
+   *   这条在盲盒里比在普通行程里更要命：用户不知道下一个盒是什么，
+   *   没法自己核「这个点还回得去吗」。只对**当天最后一个盒**提，
+   *   而且 checkDayLastBus 内部只在收得晚的日子才真的发请求。
+   */
+  const lastBusByDay = new Map<number, string | null>();
+  for (const day of plan.days) {
+    try {
+      const segment = plan.citySegments.find((s) => s.cityName === day.cityName);
+      const result = await checkDayLastBus(day, segment);
+      // 查不到就留空 —— 宁可少说一行，也不能让人以为「没写就是没问题」
+      if (result && !result.check.unknown) {
+        lastBusByDay.set(day.dayIndex, result.check.earliestLastTime);
+      }
+    } catch { /* 末班车查不到不该挡住盲盒创建 */ }
+  }
+  const lastBoxOfDay = new Map<number, number>();
+  for (const box of schedule.boxes) lastBoxOfDay.set(box.dayIndex, box.seq);
+
   const tripId = uuid();
   const ts = nowIso();
 
@@ -157,7 +179,13 @@ export async function createMysteryTrip(userId: string, itineraryId: string): Pr
       // ★ Minimum Necessary Reveal：出门时间就是解锁时刻（已含赶路提前量）
       const leaveBy = box.unlockAt.slice(11, 16);
       const facts = day
-        ? extractFacts(day, activity, leaveBy, box.unlockAt.slice(0, 10) < day.date)
+        ? {
+          ...extractFacts(day, activity, leaveBy, box.unlockAt.slice(0, 10) < day.date),
+          // 只在当天最后一个盒上提末班车 —— 中间的盒提了是噪音
+          lastBusAt: lastBoxOfDay.get(box.dayIndex) === box.seq
+            ? lastBusByDay.get(box.dayIndex) ?? null
+            : null,
+        }
         : null;
       // ★ teaser 生成后立刻自检泄漏，泄底就逐级降解
       const teaser = facts

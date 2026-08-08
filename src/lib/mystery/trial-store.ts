@@ -1,5 +1,6 @@
 import { all, get, nowIso, run, tx, uuid } from "@/lib/db";
 import { AppError } from "@/lib/errors";
+import { findAdministrativeLevelOne } from "@/lib/cities";
 import { daysBetween } from "@/lib/types/trip";
 import { abandonUnconfirmedMysteryTrips, lockedMysteryTripId } from "./access";
 import { MAX_TRANSPORT_REFRESHES, parseTransportDraw } from "./transport";
@@ -8,6 +9,7 @@ import {
   drawMysteryTrial,
   mysteryTrialHasAlternative,
   parseMysteryTrialPool,
+  type MysteryTrialPlace,
 } from "./trial";
 import type { TripView } from "./store";
 
@@ -99,8 +101,8 @@ export function getMysteryTrialView(userId: string, id: string): TripView {
 }
 
 export async function createMysteryTrial(userId: string, input: {
-  originCity: string;
-  returnCity?: string;
+  origin: MysteryTrialPlace;
+  returnPlace?: MysteryTrialPlace;
   departDate: string;
   returnDate: string;
   budgetCents: number;
@@ -109,8 +111,27 @@ export async function createMysteryTrial(userId: string, input: {
   if (lockedMysteryTripId(userId) || activeMysteryTrialId(userId)) {
     throw new AppError("E-MYSTERY-001");
   }
-  const originCity = input.originCity.trim();
-  const returnCity = input.returnCity?.trim() || originCity;
+  const normalizePlace = (place: MysteryTrialPlace): MysteryTrialPlace => {
+    const city = findAdministrativeLevelOne(place.cityName);
+    if (!city || city.code !== place.cityCode) throw new AppError("E-INPUT-006");
+    if (!place.areaName && !place.areaCode) {
+      return { cityName: city.name, cityCode: city.code };
+    }
+    if (!place.areaName || !place.areaCode) throw new AppError("E-INPUT-006");
+    const area = city.areas.find((candidate) =>
+      candidate.name === place.areaName && candidate.code === place.areaCode);
+    if (!area) throw new AppError("E-INPUT-006");
+    return {
+      cityName: city.name,
+      cityCode: city.code,
+      areaName: area.name,
+      areaCode: area.code,
+    };
+  };
+  const origin = normalizePlace(input.origin);
+  const returnPlace = normalizePlace(input.returnPlace ?? origin);
+  const originCity = origin.areaName ?? origin.cityName;
+  const returnCity = returnPlace.areaName ?? returnPlace.cityName;
   if (!originCity || !/^\d{4}-\d{2}-\d{2}$/u.test(input.departDate)
     || !/^\d{4}-\d{2}-\d{2}$/u.test(input.returnDate)
     || input.returnDate < input.departDate
@@ -119,8 +140,8 @@ export async function createMysteryTrial(userId: string, input: {
   }
 
   const pool = await buildMysteryTrialPool({
-    originCity,
-    returnCity,
+    originPlace: origin,
+    returnPlace,
     departDate: input.departDate,
     returnDate: input.returnDate,
     budgetCents: input.budgetCents,

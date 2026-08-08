@@ -32,6 +32,13 @@ export interface TeaserFacts {
   transitInvolved: boolean;
   intensity: "low" | "medium" | "high";
   revealsDayBefore: boolean;
+  /**
+   * 当天回程的末班车时刻。
+   * ★ 这条属于 Minimum Necessary Reveal 里最该说的一类：
+   *   它不透露去哪，却直接决定人会不会被扔在路上。
+   *   拿不到就是 null —— 「不知道」不能说成「没问题」。
+   */
+  lastBusAt?: string | null;
 }
 
 export interface Secrets {
@@ -124,6 +131,8 @@ export function renderTeaser(f: TeaserFacts): string {
   else lines.push("无高强度活动");
 
   if (f.outdoor === true) lines.push("受天气影响，出发前看一眼预报");
+  // ★ 不透露去哪，但决定人会不会被扔在路上
+  if (f.lastBusAt) lines.push(`末班车 ${f.lastBusAt}`);
 
   return lines.join("\n");
 }

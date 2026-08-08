@@ -90,6 +90,7 @@ test("超出半径的机场城市不返回", () => {
 
 test("城市 IATA 码解析", () => {
   assert.equal(cityIataCode("北京市"), "BJS");
+  assert.equal(cityIataCode("漠河市"), "OHE");
   assert.equal(cityIataCode("苏州"), null);
 });
 

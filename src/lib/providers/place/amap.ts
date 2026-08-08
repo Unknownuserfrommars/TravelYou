@@ -4,7 +4,8 @@ import { estimateIntercityMinutes, haversine, pickIntercityMode } from "@/lib/ge
 import type { CityTier, GeoPoint } from "@/lib/types/trip";
 import { findSeedCity } from "./seed-data";
 import type {
-  CityLocation, CityRouteMode, PlaceProvider, RouteInfo, StayArea, VerifiedPlace,
+  CityLocation, CityRouteContext, CityRouteMode, PlaceProvider, RouteInfo, StayArea,
+  TransportHub, VerifiedPlace,
 } from "./types";
 
 /**
@@ -15,12 +16,17 @@ import type {
 const BASE = "https://restapi.amap.com/v3";
 const TIMEOUT_MS = { geocode: 3000, poi: 5000, route: 5000 };
 const TTL_MS = { geocode: 30 * 86_400_000, poi: 7 * 86_400_000, route: 86_400_000 };
-const MAX_CONCURRENCY = 3; // 高德对个人开发者有 QPS 限制
+const MAX_CONCURRENCY = 1; // 县域接驳会连续查 POI 与路线；串行最稳妥地遵守个人 Key QPS
 
 let active = 0;
 const queue: (() => void)[] = [];
 
-async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
+/**
+ * ★ 全局唯一的高德并发闸门。
+ *   必须导出共用 —— 两个模块各自限流是没用的，加起来照样超 QPS。
+ *   实测绕过它直接触发 CUQPS_HAS_EXCEEDED_THE_LIMIT。
+ */
+export async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
   if (active >= MAX_CONCURRENCY) {
     await new Promise<void>((resolve) => queue.push(resolve));
   }
@@ -78,11 +84,18 @@ async function amapGet(path: string, params: Record<string, string>, timeoutMs: 
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      const res = await fetch(url, { signal: ctrl.signal });
-      if (!res.ok) throw new AppError("E-PROVIDER-001", `amap http ${res.status}`);
-      const json = (await res.json()) as { status: string; info?: string } & Record<string, unknown>;
-      if (json.status !== "1") throw new AppError("E-PROVIDER-001", `amap: ${json.info ?? "unknown"}`);
-      return json;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const res = await fetch(url, { signal: ctrl.signal });
+        if (!res.ok) throw new AppError("E-PROVIDER-001", `amap http ${res.status}`);
+        const json = (await res.json()) as { status: string; info?: string } & Record<string, unknown>;
+        if (json.status === "1") return json;
+        if (json.info === "CUQPS_HAS_EXCEEDED_THE_LIMIT" && attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
+          continue;
+        }
+        throw new AppError("E-PROVIDER-001", `amap: ${json.info ?? "unknown"}`);
+      }
+      throw new AppError("E-PROVIDER-001", "amap retry exhausted");
     } catch (err) {
       if (err instanceof AppError) throw err;
       throw new AppError("E-PROVIDER-001", err instanceof Error ? err.name : "fetch failed");
@@ -95,6 +108,14 @@ async function amapGet(path: string, params: Record<string, string>, timeoutMs: 
 function parseLocation(s: string): GeoPoint {
   const [lng, lat] = s.split(",").map(Number);
   return { lng, lat };
+}
+
+function normalizedHubName(value: string): string {
+  return value.trim()
+    .replace(/[（(].*?[）)]/gu, "")
+    .replace(/国际/u, "")
+    .replace(/火车站$/u, "站")
+    .replace(/\s+/gu, "");
 }
 
 /** 城市分级：优先用离线表的已知分级，未收录的按行政级别粗判。 */
@@ -248,13 +269,133 @@ export class AmapPlaceProvider implements PlaceProvider {
     return out;
   }
 
-  async getCityRoute(from: GeoPoint, to: GeoPoint, mode: CityRouteMode): Promise<RouteInfo> {
+  async findTransportHub(name: string, scope?: CityLocation): Promise<TransportHub | null> {
+    const normalized = normalizedHubName(name);
+    const cacheKey = await hashKey(`amap:transport-hub:v1:${scope?.adcode ?? "all"}:${normalized}`);
+    const cached = readCache("place_cache", cacheKey);
+    if (cached) return cached.payload as TransportHub | null;
+
+    const json = await amapGet(
+      "/place/text",
+      {
+        keywords: name.trim(),
+        ...(scope ? { city: scope.adcode, citylimit: "true" } : {}),
+        offset: "10",
+        page: "1",
+        extensions: "all",
+      },
+      TIMEOUT_MS.poi,
+    );
+    const pois = (json.pois ?? []) as Array<{
+      id: string;
+      name: string;
+      type?: string;
+      typecode?: string;
+      location?: string;
+      address?: string | string[];
+      adcode?: string | string[];
+    }>;
+    const candidates = pois.flatMap((poi) => {
+      const poiName = normalizedHubName(poi.name);
+      const type = poi.type ?? "";
+      const rail = /火车站|铁路车站/u.test(type) || /火车站$/u.test(poi.name);
+      const airport = /机场/u.test(type) || /机场$/u.test(poi.name);
+      if ((!rail && !airport) || !poi.location) return [];
+      const exact = poiName === normalized;
+      const contains = poiName.includes(normalized) || normalized.includes(poiName);
+      if (!exact && !contains) return [];
+      const rawAdcode = Array.isArray(poi.adcode) ? poi.adcode[0] : poi.adcode;
+      if (!rawAdcode) return [];
+      const address = Array.isArray(poi.address) ? poi.address.join("") : (poi.address ?? "");
+      return [{
+        hub: {
+          poiId: poi.id,
+          name: poi.name,
+          kind: airport ? "airport" as const : "rail" as const,
+          location: parseLocation(poi.location),
+          address,
+          adcode: rawAdcode,
+          sourceType: "live" as const,
+          provider: this.id,
+          fetchedAt: nowIso(),
+        },
+        score: exact ? 2 : 1,
+      }];
+    }).sort((a, b) => b.score - a.score);
+    const result = candidates[0]?.hub ?? null;
+    writeCache("place_cache", cacheKey, this.id, "transport_hub", result, TTL_MS.poi);
+    return result;
+  }
+
+  async searchTransportHubs(scope: CityLocation, limit: number): Promise<TransportHub[]> {
+    const cacheKey = await hashKey(`amap:transport-hubs:v1:${scope.adcode}:${limit}`);
+    const cached = readCache("place_cache", cacheKey);
+    if (cached) return cached.payload as TransportHub[];
+
+    const json = await amapGet(
+      "/place/text",
+      {
+        keywords: "火车站|机场",
+        // 高德交通设施大类中的机场相关与火车站；名称仍会在返回后再次核验。
+        types: "150100|150200",
+        city: scope.adcode,
+        citylimit: "true",
+        offset: String(Math.min(25, Math.max(1, limit))),
+        page: "1",
+        extensions: "all",
+      },
+      TIMEOUT_MS.poi,
+    );
+    const pois = (json.pois ?? []) as Array<{
+      id: string;
+      name: string;
+      type?: string;
+      location?: string;
+      address?: string | string[];
+      adcode?: string | string[];
+    }>;
+    const seen = new Set<string>();
+    const hubs: TransportHub[] = [];
+    for (const poi of pois) {
+      const type = poi.type ?? "";
+      const airport = /机场/u.test(type) || /机场$/u.test(poi.name);
+      const rail = /火车站|铁路车站/u.test(type) || /火车站$/u.test(poi.name);
+      if ((!airport && !rail) || !poi.location || seen.has(poi.name)) continue;
+      const adcode = Array.isArray(poi.adcode) ? poi.adcode[0] : poi.adcode;
+      if (!adcode) continue;
+      const address = Array.isArray(poi.address) ? poi.address.join("") : (poi.address ?? "");
+      seen.add(poi.name);
+      hubs.push({
+        poiId: poi.id,
+        name: poi.name,
+        kind: airport ? "airport" : "rail",
+        location: parseLocation(poi.location),
+        address,
+        adcode,
+        sourceType: "live",
+        provider: this.id,
+        fetchedAt: nowIso(),
+      });
+      if (hubs.length >= limit) break;
+    }
+    writeCache("place_cache", cacheKey, this.id, "transport_hubs", hubs, TTL_MS.poi);
+    return hubs;
+  }
+
+  async getCityRoute(
+    from: GeoPoint,
+    to: GeoPoint,
+    mode: CityRouteMode,
+    context?: CityRouteContext,
+  ): Promise<RouteInfo> {
     const path = mode === "walking" ? "/direction/walking"
       : mode === "transit" ? "/direction/transit/integrated"
       : "/direction/driving";
     const origin = `${from.lng.toFixed(6)},${from.lat.toFixed(6)}`;
     const dest = `${to.lng.toFixed(6)},${to.lat.toFixed(6)}`;
-    const cacheKey = await hashKey(`amap:route:${mode}:${origin}:${dest}`);
+    const cacheKey = await hashKey(
+      `amap:route:${mode}:${origin}:${dest}:${context?.originAdcode ?? ""}:${context?.destinationAdcode ?? ""}`,
+    );
 
     const cached = readCache("route_cache", cacheKey);
     if (cached) {
@@ -262,10 +403,17 @@ export class AmapPlaceProvider implements PlaceProvider {
     }
 
     const params: Record<string, string> = { origin, destination: dest };
-    if (mode === "transit") params.city = "010"; // 公交必填城市，由调用方场景决定，缺省不影响时长量级
+    if (mode === "transit") {
+      // 公交路径的 city 是必填项；县域接驳必须传真实行政区代码，不能再写死北京。
+      params.city = context?.originAdcode ?? "010";
+      if (context?.destinationAdcode) params.cityd = context.destinationAdcode;
+    }
 
     const json = await amapGet(path, params, TIMEOUT_MS.route);
-    const route = json.route as { paths?: { duration: string; distance: string }[]; transits?: { duration: string; distance: string }[] };
+    const route = json.route as {
+      paths?: { duration: string; distance: string }[];
+      transits?: { duration: string; distance: string; cost?: string }[];
+    };
     const first = route?.paths?.[0] ?? route?.transits?.[0];
     if (!first) throw new AppError("E-PLACE-003", "no route");
 
@@ -274,6 +422,9 @@ export class AmapPlaceProvider implements PlaceProvider {
       distanceMeters: Number(first.distance),
       sourceType: "live" as const,
       provider: this.id,
+      ...("cost" in first && Number(first.cost) > 0
+        ? { fareCents: Math.round(Number(first.cost) * 100) }
+        : {}),
     };
     writeCache("route_cache", cacheKey, this.id, mode, payload, TTL_MS.route);
     return { ...payload, fetchedAt: nowIso() };

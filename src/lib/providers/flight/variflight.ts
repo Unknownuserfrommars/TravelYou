@@ -184,6 +184,10 @@ export async function searchDirectFlights(
     if (!response.ok) throw new Error(`variflight HTTP ${response.status}`);
 
     const payload = await response.json() as { code?: number; message?: string; data?: RawFlight[] };
+    if (!Array.isArray(payload.data) && /^success$/i.test(payload.message?.trim() ?? "")) {
+      writeCache(key, []);
+      return [];
+    }
     if (payload.code !== 200 || !Array.isArray(payload.data)) {
       throw new Error(`variflight: ${payload.message ?? "unexpected payload"}`);
     }

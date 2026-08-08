@@ -255,6 +255,9 @@ export const railStrategy: RouteStrategy = {
       date: ctx.date, fromCity: ctx.from.name, toCity: ctx.to.name, limit: 60,
     });
     if (!trains.length) {
+      if (ctx.allowRailTransfers === false) {
+        return { candidates: [], flightLookupsUsed: 0 };
+      }
       const transfers = await searchTransferTrains({
         date: ctx.date,
         fromCity: ctx.from.name,

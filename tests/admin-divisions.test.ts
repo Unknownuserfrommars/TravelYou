@@ -60,8 +60,20 @@ test("目的地一级菜单显示地级行政区，县级行政区归入第二�
   assert.equal(yiwu?.officialName, "金华市");
   assert.equal(yiwu?.matchedArea?.name, "义乌市");
 
-  assert.deepEqual(searchAdministrativeCities("临安区", 5, true), []);
+  const linan = searchAdministrativeCities("临安区", 5, true)[0];
+  assert.equal(linan?.officialName, "杭州市");
+  assert.equal(linan?.matchedArea?.name, "临安区");
   assert.ok(searchAdministrativeCities("杭州").every((city) => !city.matchedArea));
+});
+
+test("城市框可搜索县级行政区并返回地级归属与行政区划代码", () => {
+  const mohe = searchAdministrativeCities("漠河", 5, true)[0];
+  assert.equal(mohe?.officialName, "大兴安岭地区");
+  assert.equal(mohe?.provinceName, "黑龙江省");
+  assert.equal(mohe?.code, "232700");
+  assert.equal(mohe?.matchedArea?.name, "漠河市");
+  assert.equal(mohe?.matchedArea?.code, "232701");
+  assert.equal(countyAdminTypeLabel(mohe!.matchedArea!), "县级市");
 });
 
 test("所有县级行政区都只存在于目的地二级菜单", () => {
@@ -75,7 +87,7 @@ test("所有县级行政区都只存在于目的地二级菜单", () => {
   assert.equal(countyAdminTypeLabel({ code: "330782", name: "义乌市", officialCode: true }), "县级市");
   assert.equal(
     countyAdminTypeLabel({ code: "330112", name: "临安区", officialCode: true }),
-    "市辖区 ≠ 主城区",
+    "市辖区",
   );
 });
 
