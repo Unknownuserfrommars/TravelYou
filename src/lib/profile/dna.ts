@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { zBudgetMode, zGroupType, zIntercityMode, zPace } from "@/lib/types/trip";
+import { zExperienceDomain } from "@/lib/experience/types";
 
 /**
  * Traveler DNA —— 用户的旅行画像。
@@ -53,6 +54,35 @@ export const zFormDefaults = z.object({
   groupType: zGroupType.optional(),
 });
 
+/**
+ * 执念 —— 比「兴趣」更强的东西。
+ *
+ * ★ 兴趣决定「愿不愿意顺路看看」，执念决定「愿不愿意为它专门改路线」。
+ *   这是「发现你自己都不知道会喜欢的东西」能不能成立的关键：
+ *   一个铁道迷会为一趟绿皮车绕道 300 公里，普通游客不会。
+ */
+export const zObsession = z.object({
+  /** 对「稀有 / 别人不去」的偏好。高 = 越冷门越来劲 */
+  rarityPreference: zWeight.optional(),
+  /** 执念强度：0.3 有点喜欢，0.9 非这个不可 */
+  intensity: zWeight.optional(),
+  /** 愿意为一个体验绕多远（米）。没说就用人群默认值 */
+  maxDetourMeters: z.number().int().min(0).max(2_000_000).optional(),
+});
+
+/**
+ * 已体验清单 —— **负面清单**。
+ *
+ * ★ 「你从未体验过」是一条推荐理由，没有这份清单就给不出来。
+ *   两个来源：访谈里说过的（要有出处），以及在卡片上点「已经去过」的（用户直接行为，
+ *   不经模型抽取，因此不需要出处校验，见 store.ts 的 markExperienced）。
+ */
+export const zExperiencedItem = z.object({
+  /** 体验 id，或用户自己的描述（如「青藏铁路」） */
+  ref: z.string().max(80),
+  at: z.string(),
+});
+
 /** 每条画像内容的出处：用户的原话。 */
 export const zEvidence = z.object({
   field: z.string(),
@@ -60,11 +90,20 @@ export const zEvidence = z.object({
   at: z.string(),
 });
 
+/**
+ * ★ 新增字段全部带 `.default()`，所以 version 保持 1 —— 库里已有的画像仍能解析，
+ *   不会因为加字段把用户攒的画像整份丢掉（loadDNA 解析失败会退回空画像）。
+ */
 export const zTravelerDNA = z.object({
   version: z.literal(DNA_VERSION),
   /** 兴趣权重 0–1，键取自 INTEREST_KEYS */
   interests: z.record(z.string(), zWeight).default({}),
+  /** 体验领域权重 0–1，键取自 ExperienceDomain。驱动 Personal Fit 的兴趣匹配项 */
+  domains: z.partialRecord(zExperienceDomain, zWeight).default({}),
   behavior: zBehavior.default({}),
+  obsession: zObsession.default({}),
+  /** 已经体验过的东西 —— 新鲜度打分要用 */
+  experienced: z.array(zExperiencedItem).default([]),
   constraints: zHardConstraints.default({ avoidModes: [], mustVisit: [], avoidCities: [] }),
   defaults: zFormDefaults.default({}),
   /** 一句话总结，展示给用户看「AI 怎么理解我」 */
@@ -81,7 +120,10 @@ export function emptyDNA(now: string): TravelerDNA {
   return {
     version: DNA_VERSION,
     interests: {},
+    domains: {},
     behavior: {},
+    obsession: {},
+    experienced: [],
     constraints: { avoidModes: [], mustVisit: [], avoidCities: [] },
     defaults: {},
     summary: "",
@@ -93,7 +135,11 @@ export function emptyDNA(now: string): TravelerDNA {
 /** 模型每轮返回的增量。字段全部可选——没聊到的就不该动。 */
 export const zDNAPatch = z.object({
   interests: z.record(z.string(), zWeight).optional(),
+  domains: z.partialRecord(zExperienceDomain, zWeight).optional(),
   behavior: zBehavior.optional(),
+  obsession: zObsession.optional(),
+  /** 访谈里说「我坐过青藏铁路」；同样要有出处 */
+  experienced: z.array(z.string().max(80)).optional(),
   constraints: zHardConstraints.partial().optional(),
   defaults: zFormDefaults.optional(),
   summary: z.string().max(300).optional(),
@@ -117,8 +163,21 @@ export function interestsToTags(interests: Record<string, number>, threshold = 0
 /** 画像是否还是空的（用于判断要不要引导用户去聊一次）。 */
 export function isDNAEmpty(dna: TravelerDNA): boolean {
   return Object.keys(dna.interests).length === 0
+    && Object.keys(dna.domains).length === 0
     && Object.keys(dna.behavior).length === 0
+    && Object.keys(dna.obsession).length === 0
+    && dna.experienced.length === 0
     && !dna.constraints.avoidModes.length
     && !dna.constraints.mustVisit.length
     && !dna.defaults.pace && !dna.defaults.budgetMode && !dna.defaults.groupType;
+}
+
+/** 这个体验是否已经体验过（新鲜度打分用）。 */
+export function hasExperienced(dna: TravelerDNA, experienceId: string, title: string): boolean {
+  return dna.experienced.some((e) => {
+    if (e.ref === experienceId) return true;
+    // 访谈里是自由文本（「青藏铁路」），跟标题做双向包含匹配
+    const ref = e.ref.trim();
+    return ref.length >= 2 && (title.includes(ref) || ref.includes(title));
+  });
 }

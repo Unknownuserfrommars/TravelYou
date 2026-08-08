@@ -234,6 +234,25 @@ create table if not exists traveler_profile_events (
 create index if not exists traveler_profile_events_user_idx
   on traveler_profile_events (user_id, created_at desc);
 
+-- ★ 心动标注 —— 双分数模型唯一的 ground truth。
+--    「我原来不知道」校准 Experience Value，「我真想去」校准 Personal Fit。
+--    这是唯一广告买不通的数据：用户自己标的。
+--    连同当时的分数一起存快照，否则权重一改就无法回溯校准。
+create table if not exists experience_reactions (
+  user_id       text not null references users(id) on delete cascade,
+  experience_id text not null,
+  -- excited=心动 / meh=无感 / been=已经去过
+  reaction      text not null check (reaction in ('excited','meh','been')),
+  -- 标注当时的分数快照，用于事后校准权重
+  value_score   integer not null,
+  fit_score     integer not null,
+  snapshot      text not null,
+  created_at    text not null,
+  primary key (user_id, experience_id)
+);
+create index if not exists experience_reactions_user_idx
+  on experience_reactions (user_id, created_at desc);
+
 -- ── 缓存（规格书 §11.2）────────────────────────────────────────────────────
 
 create table if not exists place_cache (

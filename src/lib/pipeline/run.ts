@@ -35,6 +35,7 @@ import { STAY_RATE, computeBudget, roomsFor } from "./rebudget";
 import { hasFatal, needsRepair, validateAndFix, type ValidateContext } from "./validate";
 import { critiquePlan } from "./critic";
 import { loadDNA } from "@/lib/profile/store";
+import { loadExcitedExperiences } from "@/lib/experience/store";
 import { findCity, geocodeScope } from "@/lib/cities";
 import {
   shouldExpandNearbyCities, verifyNearbyCitySuggestions, zNearbyCityExpansion,
@@ -118,6 +119,54 @@ interface RailDayConstraint {
   latestActivityEndTime?: string;
 }
 
+/** specialRequirements 的长度上限，避免体验清单把提示词撑爆。 */
+const EXPERIENCE_REQUIREMENT_MAX_CHARS = 400;
+
+/**
+ * 把「想去」的体验并进 specialRequirements。
+ *
+ * ★ 地点类体验（吃的/摄影/节庆/二次元/户外）可以直接变成当日必排项。
+ * ★ 铁路类体验是**交通**，锁定具体车次要改交通层——本轮明确不做。
+ *   所以这里如实告诉用户「已记下，但这一轮不会锁定车次」，
+ *   而不是假装安排上了。宁可少承诺，也不能让行程和承诺对不上。
+ */
+function buildRequestWithExperiences(
+  request: TripRequest,
+  excited: { experience: { domain: string; title: string; modality: string } }[],
+  warnings: PlanWarning[],
+): TripRequest {
+  if (!excited.length) return request;
+
+  const places = excited.filter((e) => e.experience.domain !== "rail");
+  const rails = excited.filter((e) => e.experience.domain === "rail");
+
+  if (rails.length) {
+    warnings.push({
+      code: "W-QUALITY", severity: "info",
+      message: `你选的 ${rails.length} 个铁路体验（${rails.map((r) => r.experience.title).join("、")}）`
+        + "已记录，但本次仍按门到门综合成本选车次，不会锁定指定车次。",
+      refType: "global", refId: "experiences",
+    });
+  }
+
+  if (!places.length) return request;
+
+  const lines = places
+    .map((p) => `必须安排：${p.experience.title}（${p.experience.modality}）`)
+    .join("；");
+  const merged = [request.specialRequirements?.trim(), lines]
+    .filter(Boolean).join("；").slice(0, EXPERIENCE_REQUIREMENT_MAX_CHARS);
+
+  warnings.push({
+    code: "W-QUALITY", severity: "info",
+    message: `已按你选的 ${places.length} 个体验安排行程：`
+      + places.map((p) => p.experience.title).join("、"),
+    refType: "global", refId: "experiences",
+  });
+
+  return { ...request, specialRequirements: merged };
+}
+
 /** 入口。由 POST /api/generations 以 fire-and-forget 方式调用。 */
 export async function runGeneration(jobId: string): Promise<void> {
   const job = get<JobRow>("select * from generation_jobs where id = ?", jobId);
@@ -188,13 +237,12 @@ export async function runGeneration(jobId: string): Promise<void> {
 async function buildPlan(
   jobId: string,
   userId: string,
-  request: TripRequest,
+  rawRequest: TripRequest,
   modelPlan: ModelPlanConfig,
   modelPlanId: string,
   usage: ReturnType<typeof usageAccumulator>,
 ): Promise<TripPlan> {
   const provider = getPlaceProvider();
-  const totalDays = daysBetween(request.startDate, request.endDate);
   const warnings: PlanWarning[] = [];
 
   // ── 旅行画像（Traveler DNA）──
@@ -202,6 +250,18 @@ async function buildPlan(
   //   用户能看见也能改；在这里偷偷叠加会让「表单显示什么就生成什么」不再成立。
   const dna = loadDNA(userId);
   const avoidModes = dna.constraints.avoidModes;
+
+  // ── 用户点过「想去」的体验 ──
+  //
+  // ★ 这是整条产品线的收口：路线不是核心数据，
+  //   路线是**若干他真正心动的体验被交通网络连接后的结果**。
+  //   所以这些体验在这里变成硬性要求，而不是可选装饰。
+  //
+  // ★ 只在这里改写 specialRequirements，让它自然流经骨架与分日两轮提示词，
+  //   **完全不碰 `intercity/`** —— 交通层已经建好了，本轮只做「接上」。
+  const excited = loadExcitedExperiences(userId);
+  const request = buildRequestWithExperiences(rawRequest, excited, warnings);
+  const totalDays = daysBetween(request.startDate, request.endDate);
 
   // ── Step 1: resolve_cities ──
   setStage(jobId, "resolve_cities");
