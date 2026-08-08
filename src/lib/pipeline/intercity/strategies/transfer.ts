@@ -84,6 +84,7 @@ function toCandidate(itin: TransferItinerary, ctx: StrategyContext): RouteCandid
 export const transferFlightStrategy: RouteStrategy = {
   name: "transfer-flight",
   description: "无直飞时用 VariFlight 中转航班；票价按距离估算并明确标注",
+  produces: ["flight"],
   applies: (ctx) =>
     ctx.distanceMeters >= FLIGHT_MIN_METERS
     && ctx.flightQuotaLeft > 0

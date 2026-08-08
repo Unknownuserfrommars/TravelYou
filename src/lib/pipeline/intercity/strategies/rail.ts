@@ -101,6 +101,7 @@ function toCandidate(
 export const railStrategy: RouteStrategy = {
   name: "rail",
   description: "12306 直达车次；长距离过夜时额外产出夕发朝至卧铺候选",
+  produces: ["train", "highspeed_rail"],
   applies: () => true, // 铁路永远值得一试
   async run(ctx) {
     const trains = await searchDirectTrains({

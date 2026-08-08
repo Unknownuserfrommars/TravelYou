@@ -77,6 +77,12 @@ export interface StrategyContext {
   hotelNightCents: number;
   /** 剩余可用的航班查询次数，策略必须自觉遵守 */
   flightQuotaLeft: number;
+  /**
+   * P1 硬需求：用户明确不接受的交通方式。
+   * ★ 这不是权重是禁令——宁可这一段给不出方案并明确告知，
+   *   也不能因为「综合成本更低」就悄悄让他坐上飞机。
+   */
+  avoidModes?: IntercityMode[];
 }
 
 export interface StrategyResult {
@@ -89,6 +95,13 @@ export interface RouteStrategy {
   name: string;
   /** 人类可读的一句话，说明这个技能在干什么 */
   description: string;
+  /**
+   * 这个技能可能产出哪些交通方式。
+   * ★ 用来在【发请求之前】就跳过被用户禁用的技能：
+   *   禁飞时查 VariFlight 是纯浪费——免费额度只有 100 次。
+   *   声明式而不是在 applies 里各写一遍，加新技能时不会漏。
+   */
+  produces: IntercityMode[];
   /** 是否适用于当前航段；不适用就完全不跑，省配额也省时间 */
   applies(ctx: StrategyContext): boolean;
   run(ctx: StrategyContext): Promise<StrategyResult>;

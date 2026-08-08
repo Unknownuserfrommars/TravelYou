@@ -24,12 +24,15 @@ export const STRATEGIES: RouteStrategy[] = [
 ];
 
 export interface IntercityDecision {
-  winner: RouteCandidate;
-  cost: CostBreakdown;
+  /** 被 P1 硬需求全部挡掉时为 null —— 此时不给方案，如实告知 */
+  winner: RouteCandidate | null;
+  cost: CostBreakdown | null;
   /** 所有被评估过的候选，按广义成本升序，便于展示与排查 */
   ranked: { candidate: RouteCandidate; cost: CostBreakdown }[];
   reason: string;
   flightLookupsUsed: number;
+  /** true 表示是被用户的硬性要求挡住的，而不是数据源查不到 */
+  blockedByConstraint?: boolean;
 }
 
 /**
@@ -37,7 +40,25 @@ export interface IntercityDecision {
  * 所有策略并发执行；任一策略失败只记录并跳过，不影响其余候选。
  */
 export async function planIntercityLeg(ctx: StrategyContext): Promise<IntercityDecision | null> {
-  const applicable = STRATEGIES.filter((s) => s.applies(ctx));
+  const avoid = new Set(ctx.avoidModes ?? []);
+  // 一个技能的所有产出方式都被禁了就别跑——省的是真金白银的第三方配额。
+  // ★ 但要记住「有东西是被禁掉的」：否则技能被全部禁完时结果和
+  //   「数据源查不到」长得一模一样，调用方就没法如实告诉用户原因了。
+  const runnable = STRATEGIES.filter((s) => s.applies(ctx));
+  const applicable = runnable.filter((s) => s.produces.some((m) => !avoid.has(m)));
+  const skippedByConstraint = runnable.length - applicable.length;
+
+  const excluded = [...avoid].join("/");
+  const blocked = (used: number, exhausted: boolean): IntercityDecision => ({
+    winner: null, cost: null, ranked: [], flightLookupsUsed: used,
+    blockedByConstraint: true,
+    // ★ 「你把方案排除光了」和「剩下的方式没查到票」是两回事，不能混成一句话。
+    //   12306 只放售 13 天内的票，行程排在三周后时后一种情况非常常见——
+    //   说成前一种会让用户以为是自己的要求太苛刻。
+    reason: exhausted
+      ? `按你的要求排除了 ${excluded}，这一段没有别的交通方式`
+      : `按你的要求排除了 ${excluded}，其余方式暂未查到可售班次`,
+  });
 
   let quotaLeft = ctx.flightQuotaLeft;
   const candidates: RouteCandidate[] = [];
@@ -74,9 +95,25 @@ export async function planIntercityLeg(ctx: StrategyContext): Promise<IntercityD
     }
   }
 
-  if (!candidates.length) return null;
+  // 一个候选都没有：如果确实有技能是被硬约束挡掉的，就得说清楚是这个原因，
+  // 而不是含糊地回一个 null 让调用方当成「查不到」。
+  if (!candidates.length) {
+    return skippedByConstraint > 0 ? blocked(flightLookupsUsed, applicable.length === 0) : null;
+  }
 
-  const ranked = rankCandidates(candidates, ctx.budgetMode, ctx.isReturnLeg, ctx.hotelNightCents);
+  // ── P1 硬需求：过滤掉用户明确拒绝的交通方式 ──
+  // ★ 过滤在打分【之前】。放到打分里当成一个大惩罚项是错的：
+  //   足够大的价格差仍可能把它拉回来，那就等于悄悄违反了用户的明确要求。
+  //   （上面按 produces 已跳过整类技能，这里兜住混合候选里夹带的单段。）
+  const allowed = avoid.size
+    ? candidates.filter((c) => !avoid.has(c.mode)
+        && !c.segments.some((s) => s.kind === "flight" && avoid.has("flight")))
+    : candidates;
+
+  // 一个都不剩：不降级、不放宽，交回上层如实告诉用户这段没有合规方案
+  if (!allowed.length) return blocked(flightLookupsUsed, true);
+
+  const ranked = rankCandidates(allowed, ctx.budgetMode, ctx.isReturnLeg, ctx.hotelNightCents);
   const [winner, runnerUp] = ranked;
   return {
     winner: winner.candidate,

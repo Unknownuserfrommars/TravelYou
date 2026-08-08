@@ -155,6 +155,8 @@ function nearbyCandidate(
 export const flightStrategy: RouteStrategy = {
   name: "flight",
   description: "VariFlight 直飞；无直飞或城市无机场时改用邻近机场进出",
+  // 邻近机场方案含地面接驳，所以也可能产出 mixed 段里的铁路
+  produces: ["flight"],
   applies: (ctx) => ctx.distanceMeters >= FLIGHT_MIN_METERS && ctx.flightQuotaLeft > 0,
 
   async run(ctx) {

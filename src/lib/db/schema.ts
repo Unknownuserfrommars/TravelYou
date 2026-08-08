@@ -213,6 +213,27 @@ create table if not exists itineraries (
 );
 create index if not exists itineraries_user_idx on itineraries (user_id, created_at desc);
 
+-- ── Traveler DNA（旅行画像）────────────────────────────────────────────
+
+create table if not exists traveler_profiles (
+  user_id     text primary key references users(id) on delete cascade,
+  dna         text not null,
+  version     integer not null default 1,
+  created_at  text not null,
+  updated_at  text not null
+);
+
+-- 变更记录：每次采纳/丢弃了哪些字段，便于解释画像是怎么长成这样的
+create table if not exists traveler_profile_events (
+  id          text primary key,
+  user_id     text not null references users(id) on delete cascade,
+  applied     text not null,
+  rejected    text not null,
+  created_at  text not null
+);
+create index if not exists traveler_profile_events_user_idx
+  on traveler_profile_events (user_id, created_at desc);
+
 -- ── 缓存（规格书 §11.2）────────────────────────────────────────────────────
 
 create table if not exists place_cache (

@@ -31,6 +31,7 @@ import { buildDayPrompt, buildSkeletonPrompt, SYSTEM_DAYS, SYSTEM_SKELETON } fro
 import { STAY_RATE, computeBudget, roomsFor } from "./rebudget";
 import { hasFatal, needsRepair, validateAndFix, type ValidateContext } from "./validate";
 import { critiquePlan } from "./critic";
+import { loadDNA } from "@/lib/profile/store";
 
 /**
  * 生成管线（规格书 §7）。
@@ -133,7 +134,7 @@ export async function runGeneration(jobId: string): Promise<void> {
       maxTokens: cfg.maxTokens ?? 8000,
     };
 
-    const plan = await buildPlan(jobId, request, modelPlan, job.model_plan_id, usage);
+    const plan = await buildPlan(jobId, job.user_id, request, modelPlan, job.model_plan_id, usage);
 
     // 终态：写行程 + 结算 Credits + 更新任务，必须是一个原子块
     // （否则会出现"有行程但没扣费"或反之）
@@ -178,6 +179,7 @@ export async function runGeneration(jobId: string): Promise<void> {
 
 async function buildPlan(
   jobId: string,
+  userId: string,
   request: TripRequest,
   modelPlan: ModelPlanConfig,
   modelPlanId: string,
@@ -186,6 +188,12 @@ async function buildPlan(
   const provider = getPlaceProvider();
   const totalDays = daysBetween(request.startDate, request.endDate);
   const warnings: PlanWarning[] = [];
+
+  // ── 旅行画像（Traveler DNA）──
+  // ★ 只取 P1 硬需求。兴趣权重、节奏这类偏好由前端预填进表单，
+  //   用户能看见也能改；在这里偷偷叠加会让「表单显示什么就生成什么」不再成立。
+  const dna = loadDNA(userId);
+  const avoidModes = dna.constraints.avoidModes;
 
   // ── Step 1: resolve_cities ──
   setStage(jobId, "resolve_cities");
@@ -292,6 +300,7 @@ async function buildPlan(
       isReturnLeg,
       hotelNightCents,
       flightQuotaLeft,
+      avoidModes,
     });
     decisions.push(decision);
     flightQuotaLeft -= decision?.flightLookupsUsed ?? 0;
@@ -300,7 +309,7 @@ async function buildPlan(
   // 当天的活动时间窗：多段候选要取【第一段出发】与【最后一段到达】
   const railConstraintsByDay = new Map<number, RailDayConstraint>();
   decisions.forEach((decision, i) => {
-    if (!decision) return;
+    if (!decision?.winner) return;
     const w = decision.winner;
     const dayIndex = legDayIndex[i];
     const current = railConstraintsByDay.get(dayIndex) ?? {};
@@ -349,7 +358,7 @@ async function buildPlan(
   // ★ 不能回落到 legInfos[i].durationMinutes —— 那是按 pickIntercityMode 算的，
   //   长距离会当成航班（600km/h），给一段「高铁」配上飞机时长。
   const legMinutes: number[] = legDayIndex.map((_, i) =>
-    decisions[i]?.winner.doorToDoorMinutes
+    decisions[i]?.winner?.doorToDoorMinutes
     ?? estimateRailMinutes(legInfos[i].distanceMeters) + RAIL_ACCESS_MINUTES,
   );
 
@@ -562,7 +571,7 @@ async function buildPlan(
     const departDate = addDays(request.startDate, legDayIndex[i] - 1);
     const decision = decisions[i];
 
-    if (decision) {
+    if (decision?.winner) {
       const w = decision.winner;
       const primaryOption = w.options[0];
       return {
@@ -609,12 +618,27 @@ async function buildPlan(
     //   那是 pickIntercityMode 算的，长距离会按航班速度给出时长（见 geo.ts 注释）
     const railMinutes = legMinutes[i];
     const amount = estimateIntercityPrice(mode, info.distanceMeters, request.travelers.count);
-    const code = warningCodeFor(mode);
-    warnings.push({
-      code, severity: "info",
-      message: `${from.name} → ${to.name}：${WARNINGS[code as keyof typeof WARNINGS] ?? "价格为估算值"}`,
-      refType: "leg", refId: String(i),
-    });
+
+    // 被 P1 硬需求挡掉，和「查不到车次」是两回事，得分开告诉用户：
+    // 前者是我们尊重了他的要求，后者是数据源没给结果。
+    if (decision?.blockedByConstraint) {
+      warnings.push({
+        code: "W-CONSTRAINT-UNMET", severity: "warn",
+        message: `${from.name} → ${to.name}：${decision.reason}。`
+          + (avoidModes.includes(mode)
+            // 连兜底方式本身都被排除了——绝不假装这是合规方案
+            ? `下面的 ${modeLabel(mode)} 估算不符合你的要求，请自行安排这一段。`
+            : `已改用 ${modeLabel(mode)} 估算。`),
+        refType: "leg", refId: String(i),
+      });
+    } else {
+      const code = warningCodeFor(mode);
+      warnings.push({
+        code, severity: "info",
+        message: `${from.name} → ${to.name}：${WARNINGS[code as keyof typeof WARNINGS] ?? "价格为估算值"}`,
+        refType: "leg", refId: String(i),
+      });
+    }
     return {
       legIndex: i,
       fromCity: from.name,
@@ -637,7 +661,9 @@ async function buildPlan(
         refType: "leg",
         refId: String(i),
       },
-      note: "本次未取得可售直达车次；仅保留铁路估算，不会改荐飞机或汽车。",
+      note: decision?.blockedByConstraint
+        ? `${decision.reason}；下面只是距离估算，不代表可售班次。`
+        : "本次未取得可售直达车次；仅保留铁路估算，不会改荐飞机或汽车。",
     };
   });
 

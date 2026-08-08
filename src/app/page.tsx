@@ -8,6 +8,9 @@ import { CityCombobox } from "@/components/CityCombobox";
 import { FieldLabel, InfoHint } from "@/components/InfoHint";
 
 const INTERESTS = ["历史", "人文", "自然", "美食", "购物", "摄影", "亲子", "夜生活"];
+const MODE_LABELS: Record<string, string> = {
+  flight: "飞机", highspeed_rail: "高铁", train: "普通火车", bus: "长途汽车", car: "自驾",
+};
 const PACES = [{ v: "relaxed", l: "轻松" }, { v: "balanced", l: "适中" }, { v: "intensive", l: "紧凑" }];
 const MODES = [{ v: "budget", l: "穷游" }, { v: "balanced", l: "均衡" }, { v: "comfortable", l: "舒适" }];
 
@@ -53,6 +56,10 @@ export default function PlanPage() {
   const [authed, setAuthed] = useState<boolean | null>(AUTH_DISABLED ? true : null);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [placeData, setPlaceData] = useState<"amap" | "seed">("seed");
+  /** 哪些字段是画像预填的——要让用户看得见，否则表单会莫名其妙自己变了 */
+  const [prefilled, setPrefilled] = useState<string[]>([]);
+  /** 画像里的硬性要求：表单上没有对应控件，但生成时确实会生效，必须显式告知 */
+  const [avoidModes, setAvoidModes] = useState<string[]>([]);
 
   const [originCity, setOriginCity] = useState("上海");
   const [returnCity, setReturnCity] = useState("");
@@ -90,6 +97,27 @@ export default function PlanPage() {
       setPlans(d.plans ?? []);
       setPlaceData(d.placeData ?? "seed");
     }).catch(() => { /* 档位加载失败不阻塞表单 */ });
+
+    // ── 用旅行画像预填 ──
+    // ★ 只填、不锁：填完之后这些字段和用户自己选的完全一样，可以随便改。
+    //   画像影响的是默认值，不是最终请求——所以下面还会把预填这件事明确写出来。
+    fetch("/api/profile").then((r) => r.json()).then((d) => {
+      if (!d?.prefill || d.empty) return;
+      const p = d.prefill as {
+        interests?: string[]; pace?: string | null;
+        budgetMode?: string | null; groupType?: string | null;
+        avoidModes?: string[];
+      };
+      if (p.avoidModes?.length) setAvoidModes(p.avoidModes);
+      const filled: string[] = [];
+      if (p.interests?.length) { setInterests(p.interests); filled.push("兴趣"); }
+      if (p.pace) { setPace(p.pace); filled.push("节奏"); }
+      if (p.budgetMode) { setBudgetMode(p.budgetMode); filled.push("预算档"); }
+      // 同行类型只填类型本身；具体人数构成仍由用户在下面选，
+      // 猜错人数比猜错节奏难发现得多
+      if (p.groupType) { setGroupType(p.groupType as GroupType); filled.push("同行类型"); }
+      if (filled.length) setPrefilled(filled);
+    }).catch(() => { /* 没有画像就用默认值，不是错误 */ });
   }, []);
 
   useEffect(() => {
@@ -251,6 +279,30 @@ export default function PlanPage() {
           　·　跨城交通按门到门时间自动在火车与飞机之间选择
         </p>
       </div>
+
+      {/* 表单被画像动过就明说，并给一条回到访谈页的路 */}
+      {(prefilled.length > 0 || avoidModes.length > 0) && (
+        <div className="panel space-y-1 p-3 text-sm">
+          {prefilled.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>
+                已根据你的<Link href="/profile" className="underline">旅行画像</Link>
+                预填：{prefilled.join("、")}。可以直接改。
+              </span>
+              <button type="button" className="btn btn-ghost text-xs"
+                onClick={() => setPrefilled([])}>知道了</button>
+            </div>
+          )}
+          {avoidModes.length > 0 && (
+            // 这条不给「知道了」：它会实际改变生成结果，每次都该看见
+            <p>
+              <strong>硬性要求生效中</strong>：不安排
+              {avoidModes.map((m) => MODE_LABELS[m] ?? m).join("、")}。
+              要取消请到<Link href="/profile" className="underline">旅行画像</Link>修改。
+            </p>
+          )}
+        </div>
+      )}
 
       <section className="panel space-y-4 p-5">
         <div className="grid gap-4 sm:grid-cols-2">

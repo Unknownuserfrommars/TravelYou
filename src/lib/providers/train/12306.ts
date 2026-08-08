@@ -270,7 +270,19 @@ export async function searchDirectTrains(
     },
   });
   if (!response.ok) throw new Error(`12306 HTTP ${response.status}`);
-  const payload = await response.json() as {
+
+  // ★ 超出预售期（实测约 13 天）时 12306 不返回 JSON 而是一个 HTML 错误页，
+  //   直接 .json() 会抛出难懂的 "Unexpected token '<'"。
+  //   这不是故障：用户提前三周规划行程是常态，票根本还没放出来。
+  //   当作「查不到车次」返回空数组，让上层退回铁路估算。
+  const body = await response.text();
+  if (!body.trimStart().startsWith("{")) {
+    console.warn(
+      `[m48] 12306 未返回 JSON（${query.date} 很可能超出预售期），本段改用估算`,
+    );
+    return [];
+  }
+  const payload = JSON.parse(body) as {
     status?: boolean;
     data?: { result?: string[]; map?: Record<string, string> } | string;
   };

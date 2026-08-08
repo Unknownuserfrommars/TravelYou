@@ -1,0 +1,308 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { InfoHint } from "@/components/InfoHint";
+
+/**
+ * 旅行访谈：聊几句，攒出一份「旅行画像」。
+ *
+ * 界面上刻意做了两件事：
+ * 1. **把采纳/丢弃摊开给用户看。** 每轮都显示这次记住了什么、
+ *    哪些因为找不到原话被丢掉了——画像不能是个黑盒。
+ * 2. **随时可以清空重来。** 画像会影响后续所有行程，
+ *    用户必须有个明确的撤销出口。
+ */
+
+interface ChatMessage { role: "user" | "assistant"; content: string }
+
+interface DNA {
+  interests: Record<string, number>;
+  behavior: Record<string, number | undefined>;
+  constraints: { avoidModes: string[]; mustVisit: string[]; avoidCities: string[] };
+  defaults: { pace?: string; budgetMode?: string; groupType?: string };
+  summary: string;
+  evidence: { field: string; quote: string; at: string }[];
+  updatedAt: string;
+}
+
+const MODE_LABEL: Record<string, string> = {
+  flight: "飞机", highspeed_rail: "高铁", train: "普通火车", bus: "长途汽车", car: "自驾",
+};
+const PACE_LABEL: Record<string, string> = { relaxed: "轻松", balanced: "适中", intensive: "紧凑" };
+const BUDGET_LABEL: Record<string, string> = { budget: "穷游", balanced: "均衡", comfortable: "舒适" };
+const GROUP_LABEL: Record<string, string> = {
+  solo: "独自", couple: "情侣", friends: "朋友", family: "亲子", with_elderly: "带老人",
+};
+
+const FIELD_LABEL: Record<string, string> = {
+  "constraints.avoidModes": "不坐的交通方式",
+  "constraints.mustVisit": "必去",
+  "constraints.avoidCities": "不去的城市",
+  "defaults.pace": "节奏",
+  "defaults.budgetMode": "预算档",
+  "defaults.groupType": "同行类型",
+  "behavior.crowdAvoidance": "避开人多",
+  "behavior.transferTolerance": "换乘容忍度",
+  "behavior.comfortNeed": "舒适需求",
+  "behavior.detourTolerance": "绕路容忍度",
+};
+
+function fieldLabel(field: string): string {
+  if (FIELD_LABEL[field]) return FIELD_LABEL[field];
+  if (field.startsWith("interests.")) return `兴趣・${field.slice("interests.".length)}`;
+  return field;
+}
+
+const OPENING = "你好，我是 M48 的旅行顾问。先不聊具体去哪、哪天走 —— "
+  + "想先了解一下你是个什么样的旅行者：上一次让你觉得「这趟值了」的旅行，是什么样的？";
+
+export default function ProfilePage() {
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    { role: "assistant", content: OPENING },
+  ]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [dna, setDna] = useState<DNA | null>(null);
+  const [lastApplied, setLastApplied] = useState<string[]>([]);
+  const [lastRejected, setLastRejected] = useState<{ field: string; quote: string }[]>([]);
+  const [done, setDone] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    fetch("/api/profile")
+      .then((r) => r.json())
+      .then((d) => setDna(d.dna ?? null))
+      .catch(() => { /* 画像加载失败不该挡住对话 */ });
+  }, []);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, busy]);
+
+  async function send() {
+    const text = input.trim();
+    if (!text || busy) return;
+
+    const next = [...messages, { role: "user" as const, content: text }];
+    setMessages(next);
+    setInput("");
+    setBusy(true);
+    setError(null);
+
+    try {
+      const res = await fetch("/api/profile/interview", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ messages: next }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error?.message ?? "访谈服务暂时不可用");
+
+      setMessages([...next, { role: "assistant", content: d.reply }]);
+      setDna(d.dna);
+      setLastApplied(d.applied ?? []);
+      setLastRejected(d.rejected ?? []);
+      setDone(Boolean(d.done));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "访谈服务暂时不可用");
+      // 把刚发出去的那句还给用户，方便直接重试
+      setMessages(messages);
+      setInput(text);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reset() {
+    if (!confirm("确定清空旅行画像？之后生成的行程不会再参考这些偏好。")) return;
+    await fetch("/api/profile", { method: "DELETE" });
+    setDna(null);
+    setMessages([{ role: "assistant", content: OPENING }]);
+    setLastApplied([]);
+    setLastRejected([]);
+    setDone(false);
+  }
+
+  const hasProfile = dna && (
+    Object.keys(dna.interests).length > 0
+    || dna.constraints.avoidModes.length > 0
+    || dna.constraints.mustVisit.length > 0
+    || dna.defaults.pace || dna.defaults.budgetMode || dna.defaults.groupType
+  );
+
+  return (
+    <main className="mx-auto w-full max-w-5xl px-4 py-8">
+      <div className="mb-6">
+        <h1 className="text-xl font-semibold tracking-tight">
+          旅行访谈
+          <InfoHint text={
+            "聊几句，AI 会记住你的旅行偏好并预填到规划表单里。"
+            + "只有你真的说过的内容才会被记下来——每条偏好都能查到出处原话。"
+          } />
+        </h1>
+        <p className="muted mt-1 text-sm">
+          这里不问日期和城市（那些在规划表单里填更准），只聊你是个什么样的旅行者。访谈不消耗 Credits。
+        </p>
+      </div>
+
+      <div className="grid gap-6 md:grid-cols-[1fr_18rem]">
+        {/* ── 对话 ── */}
+        <section className="flex flex-col">
+          <div
+            className="flex-1 space-y-3 overflow-y-auto rounded border p-4"
+            style={{ borderColor: "var(--border)", minHeight: "22rem", maxHeight: "60vh" }}
+          >
+            {messages.map((m, i) => (
+              <div key={i} className={m.role === "user" ? "text-right" : ""}>
+                <div
+                  className="inline-block max-w-[85%] whitespace-pre-wrap rounded px-3 py-2 text-sm"
+                  style={m.role === "user"
+                    ? { background: "var(--accent, #2563eb)", color: "#fff" }
+                    : { background: "var(--surface-2, rgba(127,127,127,.12))" }}
+                >
+                  {m.content}
+                </div>
+              </div>
+            ))}
+            {busy && <p className="muted text-sm">正在理解你说的话…</p>}
+            <div ref={bottomRef} />
+          </div>
+
+          {error && (
+            <p className="mt-2 text-sm" style={{ color: "var(--danger, #dc2626)" }}>{error}</p>
+          )}
+
+          {/* 这一轮记住/丢弃了什么，明确摊给用户看 */}
+          {(lastApplied.length > 0 || lastRejected.length > 0) && (
+            <div className="mt-2 text-xs">
+              {lastApplied.length > 0 && (
+                <p className="muted">
+                  已记住：{lastApplied.map(fieldLabel).join("、")}
+                </p>
+              )}
+              {lastRejected.length > 0 && (
+                <p className="muted">
+                  未采纳 {lastRejected.length} 项（在你的原话里找不到依据，已丢弃）
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="mt-3 flex gap-2">
+            <textarea
+              className="input flex-1"
+              rows={2}
+              maxLength={1000}
+              placeholder="说说你的旅行习惯…（Enter 发送，Shift+Enter 换行）"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); }
+              }}
+              disabled={busy}
+            />
+            <button className="btn btn-primary self-end" onClick={() => void send()} disabled={busy || !input.trim()}>
+              发送
+            </button>
+          </div>
+
+          {done && (
+            <p className="mt-3 text-sm">
+              画像已经够用了。<Link href="/" className="underline">去规划行程 →</Link>
+            </p>
+          )}
+        </section>
+
+        {/* ── 画像 ── */}
+        <aside className="space-y-4 text-sm">
+          <div className="rounded border p-4" style={{ borderColor: "var(--border)" }}>
+            <div className="mb-2 flex items-center justify-between">
+              <h2 className="font-medium">我的旅行画像</h2>
+              {hasProfile && (
+                <button className="btn btn-ghost text-xs" onClick={() => void reset()}>清空</button>
+              )}
+            </div>
+
+            {!hasProfile ? (
+              <p className="muted">还没有内容。聊几句就会出现在这里。</p>
+            ) : (
+              <div className="space-y-3">
+                {dna!.summary && <p>{dna!.summary}</p>}
+
+                {Object.keys(dna!.interests).length > 0 && (
+                  <div>
+                    <p className="muted text-xs">兴趣</p>
+                    <ul className="mt-1 space-y-1">
+                      {Object.entries(dna!.interests)
+                        .sort((a, b) => b[1] - a[1])
+                        .map(([k, w]) => (
+                          <li key={k} className="flex items-center gap-2">
+                            <span className="w-12 shrink-0">{k}</span>
+                            {/* 权重是连续的：「有点喜欢」和「非看不可」不该长得一样 */}
+                            <span
+                              className="h-1.5 flex-1 rounded"
+                              style={{ background: "var(--surface-2, rgba(127,127,127,.2))" }}
+                            >
+                              <span
+                                className="block h-full rounded"
+                                style={{ width: `${Math.round(w * 100)}%`, background: "var(--accent, #2563eb)" }}
+                              />
+                            </span>
+                          </li>
+                        ))}
+                    </ul>
+                  </div>
+                )}
+
+                {dna!.constraints.avoidModes.length > 0 && (
+                  <div>
+                    <p className="muted text-xs">硬性要求</p>
+                    <p>不坐：{dna!.constraints.avoidModes.map((m) => MODE_LABEL[m] ?? m).join("、")}</p>
+                  </div>
+                )}
+                {dna!.constraints.mustVisit.length > 0 && (
+                  <p><span className="muted text-xs">必去：</span>{dna!.constraints.mustVisit.join("、")}</p>
+                )}
+                {dna!.constraints.avoidCities.length > 0 && (
+                  <p><span className="muted text-xs">不去：</span>{dna!.constraints.avoidCities.join("、")}</p>
+                )}
+
+                {(dna!.defaults.pace || dna!.defaults.budgetMode || dna!.defaults.groupType) && (
+                  <div>
+                    <p className="muted text-xs">表单预填</p>
+                    <p>
+                      {[
+                        dna!.defaults.pace && `节奏 ${PACE_LABEL[dna!.defaults.pace] ?? dna!.defaults.pace}`,
+                        dna!.defaults.budgetMode && `预算 ${BUDGET_LABEL[dna!.defaults.budgetMode] ?? dna!.defaults.budgetMode}`,
+                        dna!.defaults.groupType && `同行 ${GROUP_LABEL[dna!.defaults.groupType] ?? dna!.defaults.groupType}`,
+                      ].filter(Boolean).join("・")}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 出处：画像不是黑盒，每条都能翻回原话 */}
+          {hasProfile && dna!.evidence.length > 0 && (
+            <details className="rounded border p-4" style={{ borderColor: "var(--border)" }}>
+              <summary className="cursor-pointer font-medium">
+                依据（{dna!.evidence.length}）
+              </summary>
+              <ul className="mt-2 space-y-2 text-xs">
+                {[...dna!.evidence].reverse().map((e, i) => (
+                  <li key={i}>
+                    <span className="muted">{fieldLabel(e.field)}：</span>
+                    <span>「{e.quote}」</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </aside>
+      </div>
+    </main>
+  );
+}

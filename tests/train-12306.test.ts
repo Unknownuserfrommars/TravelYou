@@ -81,3 +81,28 @@ test("train search follows the upstream 12306 request contract", async () => {
   assert.equal(trains.length, 1);
   assert.equal(trains[0].trainNumber, "G1");
 });
+
+test("超出预售期返回 HTML 时按「查不到车次」处理，而不是抛 JSON 解析错误", async () => {
+  // 12306 对预售期之外的日期会跳转到 HTML 错误页。
+  // 用户提前三周规划是常态，这属于正常情况，不该让整条策略崩掉。
+  const htmlFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url === "https://www.12306.cn/index/") {
+      return new Response('<script src="../script/core/common/station_name.1.js"></script>');
+    }
+    if (url.endsWith("/script/core/common/station_name.1.js")) return new Response(STATIONS);
+    if (url === "https://kyfw.12306.cn/otn/leftTicket/init") {
+      return new Response(" var CLeftTicketUrl = 'leftTicket/queryG'", {
+        headers: { "set-cookie": "JSESSIONID=test; Path=/; HttpOnly" },
+      });
+    }
+    return new Response("<!DOCTYPE html><html><body>系统繁忙</body></html>", {
+      headers: { "content-type": "text/html" },
+    });
+  };
+
+  const trains = await searchDirectTrains({
+    date: "2027-01-01", fromCity: "北京", toCity: "上海", limit: 3,
+  }, htmlFetch);
+  assert.deepEqual(trains, [], "应安静地返回空数组，交由上层退回估算");
+});

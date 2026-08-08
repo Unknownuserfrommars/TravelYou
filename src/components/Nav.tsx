@@ -31,6 +31,7 @@ export function Nav() {
 
   const links = [
     { href: "/", label: "规划" },
+    { href: "/profile", label: "旅行画像" },
     { href: "/trips", label: "我的行程" },
     { href: "/account/credits", label: "Credits" },
     { href: "/redeem", label: "兑换" },
