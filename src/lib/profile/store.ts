@@ -12,6 +12,9 @@ import {
  *   「模型不许编车次」是同一个思路。
  */
 
+/** 已体验清单上限，避免无限膨胀。 */
+const MAX_EXPERIENCED = 200;
+
 interface ProfileRow {
   user_id: string;
   dna: string;
@@ -102,6 +105,16 @@ export function mergeDNA(
     record(field, quote);
   }
 
+  // ── 体验领域权重 ──
+  for (const [key, weight] of Object.entries(patch.domains ?? {})) {
+    if (weight === undefined) continue;
+    const field = `domains.${key}`;
+    const quote = accept(field);
+    if (!quote) continue;
+    (next.domains as Record<string, number>)[key] = weight;
+    record(field, quote);
+  }
+
   // ── 行为倾向 ──
   for (const [key, value] of Object.entries(patch.behavior ?? {})) {
     if (value === undefined) continue;
@@ -110,6 +123,31 @@ export function mergeDNA(
     if (!quote) continue;
     (next.behavior as Record<string, number>)[key] = value;
     record(field, quote);
+  }
+
+  // ── 执念 ──
+  // ★ 执念比偏好更容易被过度解读（「累」不等于「要轻松」），
+  //   所以这里同样一条一条核出处，核不上就不写。
+  for (const [key, value] of Object.entries(patch.obsession ?? {})) {
+    if (value === undefined) continue;
+    const field = `obsession.${key}`;
+    const quote = accept(field);
+    if (!quote) continue;
+    (next.obsession as Record<string, number>)[key] = value;
+    record(field, quote);
+  }
+
+  // ── 已体验清单（访谈来源，需出处；卡片点「已去过」走 markExperienced）──
+  if (patch.experienced?.length) {
+    const quote = accept("experienced");
+    if (quote) {
+      const known = new Set(next.experienced.map((e) => e.ref));
+      for (const ref of patch.experienced) {
+        if (!known.has(ref)) next.experienced.push({ ref, at: ts });
+      }
+      next.experienced = next.experienced.slice(-MAX_EXPERIENCED);
+      record("experienced", quote);
+    }
   }
 
   // ── 硬约束：并集合并，不覆盖已有的 ──
@@ -173,6 +211,24 @@ export function applyPatch(
       );
     }
     return result;
+  });
+}
+
+/**
+ * 直接把某个体验标记为「已经去过」。
+ *
+ * ★ 不走出处校验，这是**故意**的：出处校验防的是「模型从聊天里瞎推断」，
+ *   而这里是用户在卡片上亲手点的，本身就是第一手事实，没有可疑的中间环节。
+ *   把两条路径分开，才不会为了统一而给直接行为套上无意义的门槛。
+ */
+export function markExperienced(userId: string, ref: string): TravelerDNA {
+  return tx(() => {
+    const dna = loadDNA(userId);
+    if (!dna.experienced.some((e) => e.ref === ref)) {
+      dna.experienced = [...dna.experienced, { ref, at: nowIso() }].slice(-MAX_EXPERIENCED);
+      saveDNA(userId, dna);
+    }
+    return dna;
   });
 }
 

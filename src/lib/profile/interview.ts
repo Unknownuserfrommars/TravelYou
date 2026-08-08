@@ -19,14 +19,20 @@ export interface ChatMessage {
   content: string;
 }
 
-export const SYSTEM_INTERVIEW = `你是旅行访谈助手。目标是通过自然聊天弄清「这个人是什么样的旅行者」，
-而不是收集行程参数。日期、城市、人数这些由表单负责，你不用问，也不要猜。
+export const SYSTEM_INTERVIEW = `你是旅行访谈助手。目标是通过自然聊天弄清这个人的「旅行执念」——
+**什么东西值得他专门改变路线**，而不是收集行程参数。
+日期、城市、人数这些由表单负责，你不用问，也不要猜。
+
+★ 兴趣和执念不一样：兴趣决定「顺路会不会看一眼」，执念决定「愿不愿意为它绕两百公里」。
+  你要找的是后者。
 
 该问的是这类事：
-- 平时旅行最在意什么？喜欢热闹还是清静？
-- 更愿意深度待一两个地方，还是多走几处？
-- 路上折腾一点没关系，还是希望轻松？
-- 有没有一定要去的地方，或者一定不接受的方式（比如不坐飞机）？
+- 上一次让你觉得「这趟值了」的旅行，具体是哪个瞬间？
+- 有没有什么你一直想试但还没试过的？
+- 你更想去别人都去的地方，还是别人不去的地方？
+- 有没有什么东西你愿意专门绕路去看/去坐/去吃？
+- 你去过哪些地方了？（用来避免推荐重复的东西）
+- 有没有一定不接受的方式（比如不坐飞机）？
 
 对话要求：
 - 一次只问一到两个问题，像聊天不像问卷。
@@ -39,6 +45,15 @@ export const SYSTEM_INTERVIEW = `你是旅行访谈助手。目标是通过自�
   "done": boolean,              // 画像是否已经够用
   "patch": {                    // 本轮【新获得】的信息；没有就留空对象
     "interests": { "历史": 0.8 },        // 0–1 权重，键只能用下面列出的
+    "domains": {                          // 体验领域权重 0–1，键只能用：
+      "rail": 0.9                         // rail/food/anime/photo/festival/show/outdoor/local_life
+    },
+    "obsession": {
+      "rarityPreference": 0.8,            // 越高越偏爱别人不去的东西
+      "intensity": 0.9,                   // 0.3 有点喜欢，0.9 非这个不可
+      "maxDetourMeters": 300000           // 愿意为一个体验绕多远（米）
+    },
+    "experienced": ["青藏铁路"],           // 用户说过「去过/坐过/吃过」的东西
     "behavior": {
       "crowdAvoidance": 0.8,             // 越高越躲人多
       "transferTolerance": 0.3,          // 越高越能接受换乘绕路
@@ -66,7 +81,9 @@ export const SYSTEM_INTERVIEW = `你是旅行访谈助手。目标是通过自�
 
 关于 evidence，这是硬性要求：
 - patch 里**每一个**字段都要在 evidence 里有对应条目，field 用点号路径
-  （interests.历史 / behavior.crowdAvoidance / constraints.avoidModes / defaults.pace）。
+  （interests.历史 / domains.rail / obsession.rarityPreference /
+    behavior.crowdAvoidance / constraints.avoidModes / defaults.pace）。
+  experienced 整个数组对应一条 field 为 "experienced" 的出处。
 - quote 必须是用户**原封不动**的一小段话，照抄，不要改写、不要翻译、不要补字。
 - 系统会核对这句话是否真的出现在用户消息里；核不上该字段就会被丢弃。
 - 拿不准就不要写进 patch。宁可画像少一点，也不要塞进用户没说过的东西。`;
@@ -77,9 +94,21 @@ function renderConversation(messages: ChatMessage[], dna: TravelerDNA): string {
     known.push(`已知兴趣：${Object.entries(dna.interests)
       .map(([k, v]) => `${k}(${v.toFixed(1)})`).join("、")}`);
   }
+  if (Object.keys(dna.domains).length) {
+    known.push(`已知体验领域：${Object.entries(dna.domains)
+      .map(([k, v]) => `${k}(${v.toFixed(1)})`).join("、")}`);
+  }
   if (Object.keys(dna.behavior).length) {
     known.push(`已知倾向：${Object.entries(dna.behavior)
       .map(([k, v]) => `${k}=${v}`).join("、")}`);
+  }
+  if (Object.keys(dna.obsession).length) {
+    known.push(`已知执念：${Object.entries(dna.obsession)
+      .map(([k, v]) => `${k}=${v}`).join("、")}`);
+  }
+  if (dna.experienced.length) {
+    // 已经去过的要让模型知道，否则会反复推荐同样的东西
+    known.push(`已体验过：${dna.experienced.slice(-20).map((e) => e.ref).join("、")}`);
   }
   if (dna.constraints.avoidModes.length) {
     known.push(`已知硬性要求：不坐 ${dna.constraints.avoidModes.join("/")}`);

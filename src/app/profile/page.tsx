@@ -18,7 +18,10 @@ interface ChatMessage { role: "user" | "assistant"; content: string }
 
 interface DNA {
   interests: Record<string, number>;
+  domains: Record<string, number>;
   behavior: Record<string, number | undefined>;
+  obsession: { rarityPreference?: number; intensity?: number; maxDetourMeters?: number };
+  experienced: { ref: string; at: string }[];
   constraints: { avoidModes: string[]; mustVisit: string[]; avoidCities: string[] };
   defaults: { pace?: string; budgetMode?: string; groupType?: string };
   summary: string;
@@ -35,7 +38,16 @@ const GROUP_LABEL: Record<string, string> = {
   solo: "独自", couple: "情侣", friends: "朋友", family: "亲子", with_elderly: "带老人",
 };
 
+const DOMAIN_LABEL: Record<string, string> = {
+  rail: "铁道", food: "吃的", anime: "二次元", photo: "摄影",
+  festival: "节庆", show: "演出", outdoor: "户外", local_life: "在地生活",
+};
+
 const FIELD_LABEL: Record<string, string> = {
+  "obsession.rarityPreference": "偏好冷门",
+  "obsession.intensity": "执念强度",
+  "obsession.maxDetourMeters": "愿意绕路",
+  experienced: "已体验过",
   "constraints.avoidModes": "不坐的交通方式",
   "constraints.mustVisit": "必去",
   "constraints.avoidCities": "不去的城市",
@@ -51,6 +63,10 @@ const FIELD_LABEL: Record<string, string> = {
 function fieldLabel(field: string): string {
   if (FIELD_LABEL[field]) return FIELD_LABEL[field];
   if (field.startsWith("interests.")) return `兴趣・${field.slice("interests.".length)}`;
+  if (field.startsWith("domains.")) {
+    const key = field.slice("domains.".length);
+    return `领域・${DOMAIN_LABEL[key] ?? key}`;
+  }
   return field;
 }
 
@@ -127,6 +143,9 @@ export default function ProfilePage() {
 
   const hasProfile = dna && (
     Object.keys(dna.interests).length > 0
+    || Object.keys(dna.domains ?? {}).length > 0
+    || Object.keys(dna.obsession ?? {}).length > 0
+    || (dna.experienced ?? []).length > 0
     || dna.constraints.avoidModes.length > 0
     || dna.constraints.mustVisit.length > 0
     || dna.defaults.pace || dna.defaults.budgetMode || dna.defaults.groupType
@@ -253,6 +272,52 @@ export default function ProfilePage() {
                           </li>
                         ))}
                     </ul>
+                  </div>
+                )}
+
+                {/* 体验领域 —— 驱动「发现体验」的排序，比兴趣标签更要紧 */}
+                {Object.keys(dna!.domains ?? {}).length > 0 && (
+                  <div>
+                    <p className="muted text-xs">体验领域</p>
+                    <ul className="mt-1 space-y-1">
+                      {Object.entries(dna!.domains)
+                        .sort((a, b) => b[1] - a[1])
+                        .map(([k, w]) => (
+                          <li key={k} className="flex items-center gap-2">
+                            <span className="w-14 shrink-0">{DOMAIN_LABEL[k] ?? k}</span>
+                            <span className="h-1.5 flex-1 rounded"
+                              style={{ background: "var(--surface-2, rgba(127,127,127,.2))" }}>
+                              <span className="block h-full rounded"
+                                style={{ width: `${Math.round(w * 100)}%`, background: "var(--accent, #2563eb)" }} />
+                            </span>
+                          </li>
+                        ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* 执念 —— 决定他愿不愿意为一个体验改路线 */}
+                {Object.keys(dna!.obsession ?? {}).length > 0 && (
+                  <div>
+                    <p className="muted text-xs">执念</p>
+                    <p>
+                      {[
+                        dna!.obsession.rarityPreference != null
+                          && `越冷门越来劲 ${Math.round(dna!.obsession.rarityPreference * 100)}%`,
+                        dna!.obsession.intensity != null
+                          && `强度 ${Math.round(dna!.obsession.intensity * 100)}%`,
+                        dna!.obsession.maxDetourMeters != null
+                          && `愿绕 ${Math.round(dna!.obsession.maxDetourMeters / 1000)} 公里`,
+                      ].filter(Boolean).join("・")}
+                    </p>
+                  </div>
+                )}
+
+                {/* 已体验清单是负面清单：有它才说得出「你从未体验过」 */}
+                {(dna!.experienced ?? []).length > 0 && (
+                  <div>
+                    <p className="muted text-xs">已体验过（不会再推荐）</p>
+                    <p>{dna!.experienced.map((e) => e.ref).join("、")}</p>
                   </div>
                 )}
 

@@ -19,3 +19,6 @@ data/*.db-shm
 *.tsbuildinfo
 next-env.d.ts
 .DS_Store
+
+# 只读探针的落盘产物，不入库
+scripts/.audit/
