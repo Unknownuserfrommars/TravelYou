@@ -32,6 +32,7 @@ const CASES = {
       "我对人特别多的网红景点兴趣不大，也不介意路线复杂一点。只要真的有意思，多坐几个小时车、多换几次车都可以。我希望这趟旅行里能有一些以前没体验过的东西，而不只是去几个著名景点拍照。",
     ],
     cities: ["西安", "杭州"],
+    origin: "西安",
     bareQuestion: "我从西安出发想去杭州附近玩5天，预算5000元。我喜欢坐火车，"
       + "尤其喜欢没坐过的线路、少见的车型、特殊车次、有意思的车站，不喜欢人多的网红景点。"
       + "请推荐 5 个值得专程体验的东西。",
@@ -172,16 +173,30 @@ const bareItems = (bare.data?.items ?? []).slice(0, 5);
 for (const it of bareItems) console.log(`  · ${it.title}`);
 
 if (ourTitles.length && bareItems.length) {
-  // 粗略重合：标题里的关键名词有交集就算重合
-  const norm = (s) => String(s).replace(/[\s，。、·（）()]/g, "");
+  /**
+   * ★ 重合判定必须剔除**两边必然都会出现**的词。
+   *   起点和终点城市名（西安/杭州）在所有条目里都有，
+   *   按字符重合算会把一切都判成「重合」—— 那是量具坏了，不是结论。
+   *   真正有区分度的是：车次号，以及端点之外的地名。
+   */
+  const GENERIC = /^(列车|体验|乘坐|线路|车站|旅行|沿途|风光|附近|感受|一趟|绿皮|硬卧|硬座|夜车|慢车|高铁|动车|返程|小时)$/;
+  const stop = [...(testCase.cities ?? []), testCase.origin].filter(Boolean);
+
+  const tokens = (s) => {
+    let t = String(s);
+    for (const w of stop) t = t.split(w).join("");
+    const codes = (t.match(/[A-Z]\d{1,4}|(?<![\d])\d{3,4}(?![\d])/g) ?? []);
+    const names = (t.match(/[一-龥]{2,}/g) ?? [])
+      .flatMap((n) => (n.length <= 4 ? [n] : [n.slice(0, 2), n.slice(0, 3), n]))
+      .filter((n) => !GENERIC.test(n));
+    return new Set([...codes, ...names]);
+  };
+
+  const bareTokens = bareItems.map((b) => tokens(b.title));
   let overlap = 0;
   for (const t of ourTitles) {
-    const a = norm(t);
-    if (bareItems.some((b) => {
-      const c = norm(b.title);
-      return a.includes(c) || c.includes(a)
-        || [...c].filter((ch) => a.includes(ch)).length >= Math.min(4, c.length);
-    })) overlap++;
+    const mine = tokens(t);
+    if (bareTokens.some((bt) => [...mine].some((tok) => bt.has(tok)))) overlap++;
   }
   const pct = Math.round((overlap / ourTitles.length) * 100);
   console.log(`\n非显然性：与裸模型重合 ${overlap}/${ourTitles.length} = ${pct}%（门槛 < 30%）`);

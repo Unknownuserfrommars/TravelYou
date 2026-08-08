@@ -177,3 +177,63 @@ export function filterByReach(
     .filter((c) => c.distanceMeters <= radius && c.roundTripCents <= transportCap)
     .sort((a, b) => a.distanceMeters - b.distanceMeters);
 }
+
+/**
+ * 某座城市周边还有哪些城市。
+ *
+ * ★ 用来解决测试题 1 暴露的问题：铁路源只挖用户干线上的车次，
+ *   于是给铁道迷的全是「怎么从西安到杭州」，而他要的是
+ *   「到了杭州附近有什么铁道可玩」——支线、老站、市郊线都在周边城市之间。
+ *
+ * 先按省粗筛（离线），再对少量候选做地理编码（有缓存）取真实距离。
+ */
+export async function nearbyCitiesOf(
+  cityName: string,
+  opts: { radiusMeters: number; limit: number },
+): Promise<{ name: string; location: GeoPoint }[]> {
+  const { getPlaceProvider } = await import("@/lib/providers/place");
+  const provider = getPlaceProvider();
+
+  const self = findCity(cityName);
+  if (!self) return [];
+
+  let selfLoc: GeoPoint;
+  try {
+    selfLoc = (await provider.geocodeCity(self.name)).location;
+  } catch {
+    return [];
+  }
+
+  // 同省 + 省心在半径内的邻省
+  const provinces = new Set(
+    Object.entries(PROVINCE_CENTROIDS)
+      .filter(([, p]) => haversine(selfLoc, p) <= opts.radiusMeters + 300_000)
+      .map(([name]) => name),
+  );
+  provinces.add(self.provinceName);
+
+  // 地级市优先：县级市太多，且很多没有客运站
+  const candidates = CITY_OPTIONS
+    .filter((c) => provinces.has(c.provinceName) && c.code !== self.code)
+    .filter((c) => c.level === "prefecture" || c.level === "county_city")
+    .slice(0, 60);
+
+  const located: { name: string; location: GeoPoint; distance: number }[] = [];
+  for (const c of candidates) {
+    if (located.length >= opts.limit * 4) break;
+    try {
+      const loc = await provider.geocodeCity(c.name);
+      const distance = haversine(selfLoc, loc.location);
+      if (distance <= opts.radiusMeters && distance > 20_000) {
+        located.push({ name: c.name, location: loc.location, distance });
+      }
+    } catch {
+      // 个别地名解析不了就跳过
+    }
+  }
+
+  return located
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, opts.limit)
+    .map(({ name, location }) => ({ name, location }));
+}

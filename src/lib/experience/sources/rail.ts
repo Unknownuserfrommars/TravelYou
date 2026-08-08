@@ -2,7 +2,10 @@ import { searchDirectTrains, type DirectTrain } from "@/lib/providers/train/1230
 import { crossesMidnight } from "@/lib/time";
 import { haversine } from "@/lib/geo";
 import { finalize, type ExperienceDraft } from "../value";
+import { nearbyCitiesOf } from "../destinations";
 import type { ExperienceSource, ExperienceSourceContext } from "../types";
+
+type Anchor = ExperienceSourceContext["routeAnchors"][number];
 
 /**
  * 铁路体验源 —— 把车次数据**重组**成体验。
@@ -24,6 +27,14 @@ const MAX_PER_CATEGORY = 2;
 
 /** 「慢」要够长才算体验；见 isNoteworthy。 */
 const SLOW_JOURNEY_MIN_MINUTES = 6 * 60;
+
+/** 某车型在这条线上的占比低于此值，本身就算看点。 */
+const RARE_CATEGORY_SHARE = 0.12;
+
+/** 目的地周边探几个城市找支线体验。 */
+const NEARBY_PROBE_LIMIT = 3;
+/** 周边城市的搜索半径 —— 再远就不算「杭州附近」了。 */
+const NEARBY_RADIUS_METERS = 180_000;
 
 /**
  * 车次号前缀 → 车型。
@@ -65,7 +76,9 @@ function equivalentSpeed(distanceMeters: number, durationMinutes: number): numbe
  * 这趟车「有没有故事」。没有故事的就不该进体验库 ——
  * 一趟 4 小时的 G 车不是体验，是交通工具。
  */
-function isNoteworthy(train: DirectTrain, category: string, speed: number): boolean {
+function isNoteworthy(
+  train: DirectTrain, category: string, speed: number, categoryShare: number,
+): boolean {
   if (category === "普快" || category === "旅游列车") return true;         // 绿皮本身就稀有
   if (sleeperSeats(train).length > 0 && crossesMidnight(train.departTime, train.durationMinutes)) {
     return true;                                                           // 夕发朝至躺一夜
@@ -75,6 +88,10 @@ function isNoteworthy(train: DirectTrain, category: string, speed: number): bool
   //   实测重庆→成都的 K1257 只跑 4 小时、等效时速 66，光看时速会被判成「慢车」——
   //   但 4 小时的车不是体验，只是一个慢一点的选项。
   if (speed > 0 && speed < 70 && train.durationMinutes >= SLOW_JOURNEY_MIN_MINUTES) return true;
+  // ★ 短途支线上，「这条线 30 趟车里只有 1 趟不是高铁」本身就是看点。
+  //   没有这条，杭州周边的老式车全都会因为跑不满 6 小时而被筛掉，
+  //   于是只剩下「怎么从西安到杭州」——正是测试题 1 失败的原因。
+  if (categoryShare <= RARE_CATEGORY_SHARE) return true;
   return false;
 }
 
@@ -89,14 +106,40 @@ export const railSource: ExperienceSource = {
   async run(ctx: ExperienceSourceContext) {
     const drafts: ExperienceDraft[] = [];
 
-    // 相邻锚点两两成段
-    for (let i = 0; i < ctx.routeAnchors.length - 1; i++) {
-      const from = ctx.routeAnchors[i];
-      const to = ctx.routeAnchors[i + 1];
+    // ── 要探哪些段 ──
+    type Leg = { from: Anchor; to: Anchor };
+    const legs: Leg[] = [];
 
-      const trains = await searchDirectTrains({
-        date: ctx.date, fromCity: from.name, toCity: to.name, limit: SAMPLE_LIMIT,
+    // ① 干线：相邻锚点两两成段 —— 这是「怎么到」
+    for (let i = 0; i < ctx.routeAnchors.length - 1; i++) {
+      legs.push({ from: ctx.routeAnchors[i], to: ctx.routeAnchors[i + 1] });
+    }
+
+    // ② 目的地周边 —— 这是「到了之后有什么铁道可玩」
+    //
+    // ★ 测试题 1 就败在缺这一步：铁道迷问「杭州**附近**」，
+    //   我们只给了西安→杭州的长途车（怎么到），而他要的是
+    //   千岛湖支线、老站、市郊线这些周边的东西。
+    //   支线体验按定义就不在用户的干线上，不主动去探就永远看不见。
+    const destination = ctx.routeAnchors[ctx.routeAnchors.length - 1];
+    if (destination) {
+      const nearby = await nearbyCitiesOf(destination.name, {
+        radiusMeters: NEARBY_RADIUS_METERS, limit: NEARBY_PROBE_LIMIT,
       });
+      for (const n of nearby) legs.push({ from: destination, to: n });
+    }
+
+    // 并发跑，单段失败不影响其余
+    const settled = await Promise.allSettled(legs.map(async (leg) => ({
+      leg,
+      trains: await searchDirectTrains({
+        date: ctx.date, fromCity: leg.from.name, toCity: leg.to.name, limit: SAMPLE_LIMIT,
+      }),
+    })));
+
+    for (const result of settled) {
+      if (result.status !== "fulfilled") continue;
+      const { leg: { from, to }, trains } = result.value;
       if (trains.length < 2) continue; // 样本太小算不出频次稀缺度
 
       const distanceMeters = haversine(from.location, to.location);
@@ -111,7 +154,8 @@ export const railSource: ExperienceSource = {
       for (const train of trains) {
         const category = trainCategory(train.trainNumber);
         const speed = equivalentSpeed(distanceMeters, train.durationMinutes);
-        if (!isNoteworthy(train, category, speed)) continue;
+        const categoryShare = (countByCategory.get(category) ?? 1) / trains.length;
+        if (!isNoteworthy(train, category, speed, categoryShare)) continue;
 
         const sleepers = sleeperSeats(train);
         const overnight = crossesMidnight(train.departTime, train.durationMinutes);
