@@ -11,7 +11,10 @@ const { get, nowIso, run, uuid } = await import("@/lib/db");
 const { ensureAccount, getAccount, grantCredits, reserveCredits, settleCredits } =
   await import("@/lib/credits/ledger");
 const { ensureAnonymousAllowance } = await import("@/lib/auth/anonymous");
-const { AUTH_DISABLED, ANONYMOUS_CREDIT_FLOOR, isAnonymousEmail, newAnonymousEmail } =
+const {
+  AUTH_DISABLED, ANONYMOUS_CREDIT_FLOOR, ANONYMOUS_TOPUP_COOLDOWN_MS,
+  isAnonymousEmail, newAnonymousEmail,
+} =
   await import("@/lib/auth/config");
 
 /**
@@ -69,6 +72,16 @@ test("同一冷却窗口内不重复补额", () => {
   ensureAnonymousAllowance(guest);
   ensureAnonymousAllowance(guest);
   assert.equal(getAccount(guest.id).available, before, "反复调用不应叠加额度");
+});
+
+test("旧的 600 补额流水不会阻止同一小时升级到 60,000", () => {
+  const oldGuest = makeGuest();
+  const bucket = Math.floor(Date.now() / ANONYMOUS_TOPUP_COOLDOWN_MS);
+  grantCredits(oldGuest.id, 400, "旧版匿名补额", `anon_topup:${oldGuest.id}:${bucket}`);
+  assert.equal(getAccount(oldGuest.id).available, 600);
+
+  ensureAnonymousAllowance(oldGuest);
+  assert.equal(getAccount(oldGuest.id).available, ANONYMOUS_CREDIT_FLOOR);
 });
 
 test("补额写入账本，可审计", () => {
