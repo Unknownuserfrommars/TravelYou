@@ -253,6 +253,45 @@ create table if not exists experience_reactions (
 create index if not exists experience_reactions_user_idx
   on experience_reactions (user_id, created_at desc);
 
+-- ── 开盲盒式旅行 ──────────────────────────────────────────────────────────
+--
+-- ★ 盲盒是**状态层**，不是新的规划器：完整且已验证的行程仍存在 itineraries，
+--   这里只记「什么时候揭晓哪一项」。
+create table if not exists mystery_trips (
+  id            text primary key,
+  user_id       text not null references users(id) on delete cascade,
+  itinerary_id  text not null references itineraries(id) on delete cascade,
+  status        text not null check (status in ('active','completed','abandoned')),
+  created_at    text not null,
+  updated_at    text not null
+);
+create index if not exists mystery_trips_user_idx on mystery_trips (user_id, created_at desc);
+
+-- ★ primary_ref / fallback_ref 只是指向 trip_plan 里某一项的**指针**，
+--   不复制内容 —— 复制就会和行程漂移，用户会看到两份不一致的事实。
+create table if not exists mystery_boxes (
+  id            text primary key,
+  trip_id       text not null references mystery_trips(id) on delete cascade,
+  seq           integer not null,
+  day_index     integer not null,
+  -- 时间门：早于此刻，服务端不返回任何内容（不是返回了让前端藏）
+  unlock_at     text not null,
+  primary_ref   text not null,
+  -- ★ B 方案是行程**之外**的候选，没有指针可指，所以内联快照。
+  --   这不违反上面「不复制内容」的原则 —— 那条针对的是行程内的项，
+  --   复制会漂移；行程外的候选不存在漂移问题，而旅途中现查会在最糟的时候失败。
+  fallback_json text,
+  -- 开盒前唯一可见的东西，必须不泄底
+  teaser        text not null,
+  -- 排这个槽位时算出的 Personal Fit，用于「首盒最强」等断言
+  fit_score     integer not null default 0,
+  opened_at     text,
+  chosen        text check (chosen in ('primary','fallback')),
+  reaction      text check (reaction in ('excited','meh','been')),
+  created_at    text not null
+);
+create index if not exists mystery_boxes_trip_idx on mystery_boxes (trip_id, seq);
+
 -- ── 缓存（规格书 §11.2）────────────────────────────────────────────────────
 
 create table if not exists place_cache (

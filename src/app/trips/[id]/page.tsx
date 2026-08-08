@@ -49,6 +49,28 @@ export default function TripDetail({ params }: { params: Promise<{ id: string }>
       .catch((e) => setError((e as Error).message));
   }, [id]);
 
+  /**
+   * 把这份行程变成盲盒。
+   * ★ 不重新规划 —— 行程已经通过全部校验，盲盒只是换一种交付方式。
+   */
+  async function makeMystery() {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/mystery", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ itineraryId: id }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error?.message ?? "创建盲盒失败");
+      window.location.href = `/mystery/${d.tripId}`;
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function switchMode(mode: string) {
     setBusy(true);
     const res = await fetch(`/api/itineraries/${id}/rebudget`, {
@@ -124,6 +146,10 @@ export default function TripDetail({ params }: { params: Promise<{ id: string }>
           ))}
           <span className="muted self-center text-xs">切换不额外扣费</span>
           <div className="ml-auto flex gap-2">
+            {/* 把已生成的行程变成盲盒 —— 不重新规划，只是换一种交付方式 */}
+            <button className="btn btn-ghost" disabled={busy} onClick={makeMystery}>
+              🎁 变成盲盒
+            </button>
             <button className="btn btn-ghost" onClick={copyMarkdown}>{copied ? "已复制" : "复制 Markdown"}</button>
             <button className="btn btn-ghost" onClick={() => window.print()}>打印</button>
           </div>

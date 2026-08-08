@@ -1,0 +1,216 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { toBoxView, type BoxRow } from "@/lib/mystery/store";
+import { buildSchedule } from "@/lib/mystery/schedule";
+import { findLeak, renderTeaser, safeTeaser } from "@/lib/mystery/teaser";
+import { pickFallback, type FallbackCandidate } from "@/lib/mystery/fallback";
+import { decodeRef, encodeRef } from "@/lib/mystery/types";
+import { emptyDNA, type TravelerDNA } from "@/lib/profile/dna";
+import type { TripPlan } from "@/lib/types/trip";
+
+/**
+ * 盲盒的不变式。
+ *
+ * 整个功能的价值压在两条上：
+ *   ① **服务端遮蔽** —— 未开的盒，响应里根本没有 content 键
+ *   ② **teaser 不泄底** —— 开盒前那句话不能出现地点标识
+ * 这两条破了，盲盒就是假的。
+ */
+
+const NOW = "2026-09-01T10:00:00+08:00";
+
+function boxRow(over: Partial<BoxRow> = {}): BoxRow {
+  return {
+    id: "b1", trip_id: "t1", seq: 1, day_index: 1,
+    unlock_at: "2026-09-01T09:00:00+08:00",
+    primary_ref: "activity:1:1", fallback_json: null,
+    teaser: "09:00 前后，留出 2 小时。", fit_score: 70,
+    opened_at: null, chosen: null, reaction: null,
+    ...over,
+  };
+}
+
+/** buildSchedule / toBoxView 只用到 citySegments 与 days，其余字段测试里不需要。 */
+function planWith(days: TripPlan["days"]): TripPlan {
+  return {
+    citySegments: [{ cityName: "杭州", location: { lng: 120.15, lat: 30.27 } }],
+    days,
+  } as unknown as TripPlan;
+}
+
+function activity(over: Partial<TripPlan["days"][number]["activities"][number]> = {}) {
+  return {
+    order: 1, poiId: "P1", name: "某个地方", category: "风景名胜",
+    location: { lng: 120.15, lat: 30.27 }, address: "某条路 1 号", amapUri: "",
+    startTime: "09:00", durationMinutes: 120, ticketCents: 0,
+    suitableFor: [], reason: "",
+    ...over,
+  } as TripPlan["days"][number]["activities"][number];
+}
+
+function day(dayIndex: number, activities: ReturnType<typeof activity>[]) {
+  return {
+    dayIndex, date: `2026-09-0${dayIndex}`, cityName: "杭州", theme: null,
+    activities, transits: [], dailyTotalMinutes: 0,
+  } as unknown as TripPlan["days"][number];
+}
+
+// ── ① 服务端遮蔽 ──
+
+test("★★ 未到点的盒：响应里根本没有 content 这个键", () => {
+  const view = toBoxView(boxRow({ unlock_at: "2026-09-01T18:00:00+08:00" }), planWith([]), NOW);
+  assert.equal(view.state, "locked");
+  // 不是「content 为空」，是**这个键不存在** —— 前端藏不住的东西才是真的藏住了
+  assert.equal("content" in view, false);
+});
+
+test("★★ 到点但没点开：依然不给内容，必须用户亲手开", () => {
+  const view = toBoxView(boxRow({ unlock_at: "2026-09-01T09:00:00+08:00" }), planWith([]), NOW);
+  assert.equal(view.state, "openable");
+  assert.equal("content" in view, false,
+    "到点只是可以开了，不等于已经开了 —— 开盒必须是用户的动作");
+});
+
+test("已开的盒才有内容", () => {
+  const plan = planWith([day(1, [activity({ name: "灵隐寺" })])]);
+  const view = toBoxView(
+    boxRow({ opened_at: "2026-09-01T09:05:00+08:00", chosen: "primary" }), plan, NOW,
+  );
+  assert.equal(view.state, "opened");
+  assert.ok("content" in view);
+  assert.equal(view.state === "opened" && view.content.primary.title, "灵隐寺");
+});
+
+test("锁着的盒即使行程里有内容也不会泄出去", () => {
+  const plan = planWith([day(1, [activity({ name: "绝密景点" })])]);
+  const view = toBoxView(boxRow({ unlock_at: "2026-09-09T00:00:00+08:00" }), plan, NOW);
+  assert.equal(JSON.stringify(view).includes("绝密景点"), false);
+});
+
+// ── ② teaser 不泄底 ──
+
+test("★ 泄漏检查抓得住地点名", () => {
+  assert.equal(findLeak("今天去大黄庄早市看看", { name: "大黄庄便民早市" }), "大黄庄便民早市".slice(0, 3));
+  assert.equal(findLeak("09:00 前后，留出 2 小时。", { name: "大黄庄便民早市" }), null);
+});
+
+test("★ 泄漏检查也抓地址", () => {
+  assert.notEqual(findLeak("到荣和巷集合", { name: "某市场", address: "荣和巷" }), null);
+});
+
+test("★ 模板生成的 teaser 天然不含地点标识", () => {
+  const teaser = renderTeaser({
+    domain: "food", startTime: "06:30", durationMinutes: 90,
+    ticketCents: 0, revealsDayBefore: true,
+  });
+  assert.equal(findLeak(teaser, { name: "大黄庄便民早市", address: "荣和巷" }), null);
+  // 但要真的有用：给了时间和准备提示
+  assert.ok(teaser.includes("06:30"));
+  assert.ok(teaser.length > 8);
+});
+
+test("★ 万一泄底，退回兜底文案而不是照发", () => {
+  // 构造一个必然命中的情况：地点名就叫「留出」
+  const out = safeTeaser(
+    { domain: "outdoor", startTime: "14:00", durationMinutes: 120, ticketCents: 0, revealsDayBefore: false },
+    { name: "留出" },
+  );
+  assert.equal(findLeak(out, { name: "留出" }), null, "宁可无聊，也不能剧透");
+});
+
+test("teaser 会带上要花多少钱，让人能准备", () => {
+  const teaser = renderTeaser({
+    domain: "local_life", startTime: "10:00", durationMinutes: 60,
+    ticketCents: 6000, revealsDayBefore: false,
+  });
+  assert.ok(teaser.includes("60"));
+});
+
+// ── ③ 开盒排序与提前量 ──
+
+function dnaWith(over: Partial<TravelerDNA> = {}): TravelerDNA {
+  return { ...emptyDNA(NOW), ...over };
+}
+
+test("★ 提前量不能为零 —— 正好在开始时刻揭晓，人根本赶不到", () => {
+  const plan = planWith([day(1, [activity({ startTime: "14:00" })])]);
+  const { boxes } = buildSchedule(plan, dnaWith());
+  assert.equal(boxes.length, 1);
+  assert.ok(boxes[0].unlockAt < "2026-09-01T14:00:00+08:00");
+});
+
+test("★ 每天恰好一个主盒，且是当天 Fit 最高的", () => {
+  const plan = planWith([
+    day(1, [
+      activity({ order: 1, startTime: "09:00", category: "风景名胜" }),
+      activity({ order: 2, startTime: "14:00", category: "餐饮服务" }),
+    ]),
+  ]);
+  // 只喜欢吃的 → 餐饮那项应当成为当天主盒
+  const { boxes } = buildSchedule(plan, dnaWith({ domains: { food: 0.95, outdoor: 0.05 } }));
+  const headlines = boxes.filter((b) => b.isDayHeadline);
+  assert.equal(headlines.length, 1, "每天只能有一个主盒");
+  assert.equal(headlines[0].primaryRef.kind === "activity" && headlines[0].primaryRef.order, 2);
+});
+
+test("盒子按时间线排 —— Fit 再高也不能提前到人还没到的时候", () => {
+  const plan = planWith([
+    day(1, [activity({ order: 1, startTime: "09:00" })]),
+    day(2, [activity({ order: 1, startTime: "09:00" })]),
+  ]);
+  const { boxes } = buildSchedule(plan, dnaWith());
+  assert.deepEqual(boxes.map((b) => b.dayIndex), [1, 2]);
+});
+
+test("headlineIsFirst 如实报告首盒是不是全程最强", () => {
+  const plan = planWith([
+    day(1, [activity({ order: 1, startTime: "09:00", category: "风景名胜" })]),
+    day(2, [activity({ order: 1, startTime: "09:00", category: "餐饮服务" })]),
+  ]);
+  // 吃货：最强的在第 2 天 → 首盒不是最强，必须如实报 false
+  const res = buildSchedule(plan, dnaWith({ domains: { food: 0.95, outdoor: 0.05 } }));
+  assert.equal(res.headlineIsFirst, false,
+    "最强体验被排到后面时要报出来，否则首盒开出哑弹用户就不玩了");
+});
+
+// ── ④ B 方案 ──
+
+function candidate(over: Partial<FallbackCandidate>): FallbackCandidate {
+  return {
+    poiId: "F1", name: "备选", category: "", address: "",
+    location: { lng: 120, lat: 30 }, suggestedMinutes: 120, ticketCents: 0,
+    fitScore: 50, ...over,
+  };
+}
+
+test("★ B 方案要时长可互换，否则换上去会撞乱当天后面的安排", () => {
+  const pool = [
+    candidate({ poiId: "long", suggestedMinutes: 480, fitScore: 99 }),
+    candidate({ poiId: "fit", suggestedMinutes: 110, fitScore: 40 }),
+  ];
+  const picked = pickFallback(pool, 120, new Set());
+  assert.equal(picked?.poiId, "fit", "分高但时长差太多的不能选");
+});
+
+test("同一个备选不会被两个盒同时占用", () => {
+  const pool = [candidate({ poiId: "only", suggestedMinutes: 120 })];
+  const taken = new Set<string>();
+  assert.equal(pickFallback(pool, 120, taken)?.poiId, "only");
+  taken.add("only");
+  assert.equal(pickFallback(pool, 120, taken), null);
+});
+
+test("候选池空时诚实返回 null，不硬凑一个", () => {
+  assert.equal(pickFallback([], 120, new Set()), null);
+  assert.equal(pickFallback(undefined, 120, new Set()), null);
+});
+
+// ── 引用编解码 ──
+
+test("ref 编解码可往返", () => {
+  const ref = { kind: "activity", dayIndex: 3, order: 2 } as const;
+  assert.deepEqual(decodeRef(encodeRef(ref)), ref);
+  assert.deepEqual(decodeRef(encodeRef({ kind: "stay", cityName: "杭州" })),
+    { kind: "stay", cityName: "杭州" });
+  assert.equal(decodeRef("garbage"), null);
+});

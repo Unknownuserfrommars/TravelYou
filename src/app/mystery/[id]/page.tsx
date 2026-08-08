@@ -1,0 +1,200 @@
+"use client";
+
+import Link from "next/link";
+import { use, useCallback, useEffect, useState } from "react";
+
+/**
+ * 开盒界面。
+ *
+ * ★ 这一页**永远拿不到未开盒子的内容** —— 服务端就没发。
+ *   所以这里不需要（也不能）做任何「隐藏」逻辑：没有的东西藏不了，也漏不了。
+ */
+
+interface BoxItem {
+  title: string; category: string;
+  startTime: string | null; durationMinutes: number | null;
+  ticketCents: number | null; address: string | null; reason: string;
+}
+
+interface BoxView {
+  id: string; seq: number; dayIndex: number;
+  unlockAt: string; teaser: string;
+  state: "locked" | "openable" | "opened";
+  openedAt?: string;
+  chosen?: "primary" | "fallback";
+  reaction?: "excited" | "meh" | "been" | null;
+  content?: { primary: BoxItem; fallback: BoxItem | null };
+}
+
+interface TripView {
+  trip: { id: string; status: string; itineraryId: string };
+  boxes: BoxView[];
+  openedCount: number;
+  totalCount: number;
+}
+
+function clock(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function duration(minutes: number | null): string {
+  if (!minutes) return "";
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return h ? `${h} 小时${m ? ` ${m} 分` : ""}` : `${m} 分钟`;
+}
+
+export default function MysteryPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  const [view, setView] = useState<TripView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/mystery/${id}`);
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error?.message ?? "读取失败");
+      setView(d);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "读取失败");
+    }
+  }, [id]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function act(boxId: string, chosen: "primary" | "fallback", reaction?: string) {
+    setBusy(boxId);
+    try {
+      const res = await fetch(`/api/mystery/${id}/open`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ boxId, chosen, reaction }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error?.message ?? "开盒失败");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "开盒失败");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (error) {
+    return (
+      <main className="mx-auto w-full max-w-3xl px-4 py-8">
+        <p className="text-sm" style={{ color: "var(--danger, #dc2626)" }}>{error}</p>
+        <button className="btn btn-ghost mt-3" onClick={() => { setError(null); void load(); }}>重试</button>
+      </main>
+    );
+  }
+
+  if (!view) {
+    return <main className="mx-auto w-full max-w-3xl px-4 py-8"><p className="muted">加载中…</p></main>;
+  }
+
+  const byDay = new Map<number, BoxView[]>();
+  for (const b of view.boxes) {
+    if (!byDay.has(b.dayIndex)) byDay.set(b.dayIndex, []);
+    byDay.get(b.dayIndex)!.push(b);
+  }
+
+  return (
+    <main className="mx-auto w-full max-w-3xl px-4 py-8">
+      <div className="mb-6">
+        <h1 className="text-xl font-semibold tracking-tight">盲盒旅行</h1>
+        <p className="muted mt-1 text-sm">
+          已开 {view.openedCount} / {view.totalCount} 个盒。
+          跨城交通你已经知道（要自己订票），到了之后的一切才是盲的。
+          <Link href={`/trips/${view.trip.itineraryId}`} className="ml-2 underline">
+            交通信息 →
+          </Link>
+        </p>
+      </div>
+
+      {[...byDay.entries()].sort((a, b) => a[0] - b[0]).map(([dayIndex, boxes]) => (
+        <section key={dayIndex} className="mb-6">
+          <h2 className="muted mb-2 text-xs">第 {dayIndex} 天</h2>
+          <div className="space-y-3">
+            {boxes.map((box) => (
+              <article key={box.id} className="panel p-4">
+                {box.state !== "opened" ? (
+                  <>
+                    {/* 未开：只有 teaser。内容根本没下发到这里 */}
+                    <p className="text-sm">{box.teaser}</p>
+                    <div className="mt-3 flex flex-wrap items-center gap-3">
+                      {box.state === "openable" ? (
+                        <button className="btn btn-primary" disabled={busy === box.id}
+                          onClick={() => void act(box.id, "primary")}>
+                          {busy === box.id ? "开启中…" : "开盒"}
+                        </button>
+                      ) : (
+                        <span className="muted text-sm">
+                          🔒 {clock(box.unlockAt)} 可开
+                        </span>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {(() => {
+                      const item = box.chosen === "fallback" && box.content?.fallback
+                        ? box.content.fallback
+                        : box.content!.primary;
+                      return (
+                        <>
+                          <h3 className="font-medium">{item.title}</h3>
+                          <p className="muted mt-0.5 text-sm">
+                            {[
+                              item.startTime,
+                              duration(item.durationMinutes),
+                              item.ticketCents ? `¥${Math.round(item.ticketCents / 100)}` : null,
+                            ].filter(Boolean).join(" · ")}
+                          </p>
+                          {item.address && <p className="muted mt-1 text-xs">{item.address}</p>}
+                          {item.reason && <p className="mt-2 text-sm">{item.reason}</p>}
+                        </>
+                      );
+                    })()}
+
+                    {/* B 方案：不喜欢可以当场换 */}
+                    {box.content?.fallback && (
+                      <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+                        <span className="muted">不想去？</span>
+                        <button className="btn btn-ghost text-xs" disabled={busy === box.id}
+                          onClick={() => void act(box.id, box.chosen === "fallback" ? "primary" : "fallback")}>
+                          {box.chosen === "fallback"
+                            ? `换回「${box.content.primary.title}」`
+                            : `换成「${box.content.fallback.title}」`}
+                        </button>
+                      </div>
+                    )}
+
+                    {/* ★ 开盒瞬间就是 Discovery Hit 的测量点 */}
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <span className="muted text-xs">这个你之前知道吗？</span>
+                      {([
+                        ["excited", "不知道，想去"],
+                        ["been", "我去过了"],
+                        ["meh", "无感"],
+                      ] as const).map(([value, label]) => (
+                        <button key={value} type="button"
+                          className={`btn text-xs ${box.reaction === value ? "btn-primary" : "btn-ghost"}`}
+                          disabled={busy === box.id}
+                          onClick={() => void act(box.id, box.chosen ?? "primary", value)}>
+                          {box.reaction === value ? "✓ " : ""}{label}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
+      ))}
+    </main>
+  );
+}
