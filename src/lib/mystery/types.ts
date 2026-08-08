@@ -41,6 +41,46 @@ export function decodeRef(raw: string): BoxRef | null {
   return null;
 }
 
+/**
+ * 「换一个」时问的那一句：**哪一点没打动你？**
+ *
+ * ★ 这是整个设计里最漂亮的一处：兜底同时变成 Traveler DNA 的学习机会。
+ *   不问原因就换，我们只知道「他不喜欢」；问了，我们知道**为什么**。
+ */
+export const zRejectReason = z.enum([
+  "too_tiring",     // 太折腾
+  "not_my_thing",   // 这个主题兴趣不大
+  "want_easy",      // 今天更想轻松
+  "just_curious",   // 没什么，就是想看另一个
+]);
+export type RejectReason = z.infer<typeof zRejectReason>;
+
+export const REJECT_REASON_LABEL: Record<RejectReason, string> = {
+  too_tiring: "太折腾",
+  not_my_thing: "这个主题兴趣不大",
+  want_easy: "今天更想轻松",
+  just_curious: "没什么，就是想看另一个",
+};
+
+/**
+ * 结构化反馈。
+ *
+ * ★★ 这里沉淀的是整个产品最宝贵的数据：
+ *   **什么样的人，对什么样的 Experience，在付出什么代价时，会真正心动。**
+ *   所以不能只存一个枚举字符串 —— 那样「他为什么不要」永远丢失。
+ */
+export const zBoxReaction = z.object({
+  /** love=太想去了 / maybe=可以试试 / meh=一般 / reject=换一个 */
+  reaction: z.enum(["love", "maybe", "meh", "reject"]),
+  /** ★ Discovery Hit：原本不知道 **且** 现在真想去 */
+  discoveryHit: z.boolean(),
+  wasKnownBefore: z.boolean(),
+  fallbackRequested: z.boolean(),
+  reason: zRejectReason.nullable(),
+  at: z.string(),
+});
+export type BoxReaction = z.infer<typeof zBoxReaction>;
+
 export const zMysteryBox = z.object({
   id: z.string(),
   tripId: z.string(),
@@ -55,9 +95,10 @@ export const zMysteryBox = z.object({
   teaser: z.string(),
   /** 排这个槽位时算出的 Personal Fit，用于「首盒最强」等断言 */
   fitScore: z.number().int(),
+  tier: z.enum(["main", "side"]),
   openedAt: z.string().nullable(),
   chosen: z.enum(["primary", "fallback"]).nullable(),
-  reaction: z.enum(["excited", "meh", "been"]).nullable(),
+  reaction: zBoxReaction.nullable(),
 });
 export type MysteryBox = z.infer<typeof zMysteryBox>;
 
@@ -84,6 +125,8 @@ export interface LockedBoxView {
   dayIndex: number;
   unlockAt: string;
   teaser: string;
+  /** main 一天 1–2 个；side 折叠着问一句「附近还有个，要开吗」 */
+  tier: "main" | "side";
   state: "locked";
 }
 
@@ -95,7 +138,7 @@ export interface OpenedBoxView extends Omit<LockedBoxView, "state"> {
   state: "opened";
   openedAt: string;
   chosen: "primary" | "fallback";
-  reaction: "excited" | "meh" | "been" | null;
+  reaction: BoxReaction | null;
   /** 只有开过的盒子才有这个键 */
   content: BoxContent;
 }

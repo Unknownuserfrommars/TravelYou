@@ -281,13 +281,20 @@ create table if not exists mystery_boxes (
   --   这不违反上面「不复制内容」的原则 —— 那条针对的是行程内的项，
   --   复制会漂移；行程外的候选不存在漂移问题，而旅途中现查会在最糟的时候失败。
   fallback_json text,
-  -- 开盒前唯一可见的东西，必须不泄底
+  -- 开盒前唯一可见的东西，必须不泄底（Minimum Necessary Reveal）
   teaser        text not null,
   -- 排这个槽位时算出的 Personal Fit，用于「首盒最强」等断言
   fit_score     integer not null default 0,
+  -- ★ 不是每个活动都该是盒子。main 一天 1–2 个，其余折叠成 side，
+  --   否则 Reveal 会通胀成任务清单（11:00 开、12:30 开、14:00 又开……）
+  tier          text not null default 'side' check (tier in ('main','side')),
   opened_at     text,
   chosen        text check (chosen in ('primary','fallback')),
-  reaction      text check (reaction in ('excited','meh','been')),
+  -- ★★ 结构化反馈，而不是一个枚举字符串。
+  --   这里沉淀的是整个产品最宝贵的数据：
+  --   **什么样的人，对什么样的 Experience，在付出什么代价时，会真正心动。**
+  --   形如 {reaction, discoveryHit, wasKnownBefore, fallbackRequested, reason}
+  reaction_json text,
   created_at    text not null
 );
 create index if not exists mystery_boxes_trip_idx on mystery_boxes (trip_id, seq);

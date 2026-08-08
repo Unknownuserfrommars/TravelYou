@@ -15,7 +15,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const body = (await req.json()) as {
       boxId?: string;
       chosen?: "primary" | "fallback";
-      reaction?: "excited" | "meh" | "been";
+      reaction?: "love" | "maybe" | "meh" | "reject";
+      wasKnownBefore?: boolean;
+      reason?: "too_tiring" | "not_my_thing" | "want_easy" | "just_curious" | null;
     };
 
     if (!body.boxId) throw new AppError("E-INPUT-006", "缺少 boxId");
@@ -28,10 +30,16 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const box = openBox(user.id, body.boxId, chosen);
 
     if (body.reaction) {
-      if (!["excited", "meh", "been"].includes(body.reaction)) {
+      if (!["love", "maybe", "meh", "reject"].includes(body.reaction)) {
         throw new AppError("E-INPUT-006", "reaction 不合法");
       }
-      recordReaction(user.id, body.boxId, body.reaction);
+      // ★ 「换一个」时那句「哪一点没打动你」会写回 Traveler DNA ——
+      //   兜底同时成为学习机会，下一个盒因此可能不一样
+      recordReaction(user.id, body.boxId, {
+        reaction: body.reaction,
+        wasKnownBefore: body.wasKnownBefore === true,
+        reason: body.reason ?? null,
+      });
     }
 
     return Response.json({ box });

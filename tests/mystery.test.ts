@@ -24,8 +24,8 @@ function boxRow(over: Partial<BoxRow> = {}): BoxRow {
     id: "b1", trip_id: "t1", seq: 1, day_index: 1,
     unlock_at: "2026-09-01T09:00:00+08:00",
     primary_ref: "activity:1:1", fallback_json: null,
-    teaser: "09:00 前后，留出 2 小时。", fit_score: 70,
-    opened_at: null, chosen: null, reaction: null,
+    teaser: "09:00 出门", fit_score: 70,
+    tier: "main", opened_at: null, chosen: null, reaction_json: null,
     ...over,
   };
 }
@@ -100,8 +100,9 @@ test("★ 泄漏检查也抓地址", () => {
 
 test("★ 模板生成的 teaser 天然不含地点标识", () => {
   const teaser = renderTeaser({
-    domain: "food", startTime: "06:30", durationMinutes: 90,
-    ticketCents: 0, revealsDayBefore: true,
+    leaveBy: "06:30", durationMinutes: 90, walkingMeters: 1500,
+    outdoor: true, costCents: 0, emptyStomach: true,
+    transitInvolved: false, intensity: "medium", revealsDayBefore: true,
   });
   assert.equal(findLeak(teaser, { name: "大黄庄便民早市", address: "荣和巷" }), null);
   // 但要真的有用：给了时间和准备提示
@@ -112,16 +113,19 @@ test("★ 模板生成的 teaser 天然不含地点标识", () => {
 test("★ 万一泄底，退回兜底文案而不是照发", () => {
   // 构造一个必然命中的情况：地点名就叫「留出」
   const out = safeTeaser(
-    { domain: "outdoor", startTime: "14:00", durationMinutes: 120, ticketCents: 0, revealsDayBefore: false },
-    { name: "留出" },
+    { leaveBy: "14:00", durationMinutes: 120, walkingMeters: null, outdoor: null,
+      costCents: 0, emptyStomach: false, transitInvolved: false,
+      intensity: "low", revealsDayBefore: false },
+    { name: "出门" },
   );
-  assert.equal(findLeak(out, { name: "留出" }), null, "宁可无聊，也不能剧透");
+  assert.equal(findLeak(out, { name: "出门" }), null, "宁可无聊，也不能剧透");
 });
 
 test("teaser 会带上要花多少钱，让人能准备", () => {
   const teaser = renderTeaser({
-    domain: "local_life", startTime: "10:00", durationMinutes: 60,
-    ticketCents: 6000, revealsDayBefore: false,
+    leaveBy: "10:00", durationMinutes: 60, walkingMeters: null, outdoor: false,
+    costCents: 6000, emptyStomach: false, transitInvolved: false,
+    intensity: "low", revealsDayBefore: false,
   });
   assert.ok(teaser.includes("60"));
 });
@@ -213,4 +217,60 @@ test("ref 编解码可往返", () => {
   assert.deepEqual(decodeRef(encodeRef({ kind: "stay", cityName: "杭州" })),
     { kind: "stay", cityName: "杭州" });
   assert.equal(decodeRef("garbage"), null);
+});
+
+// ── ⑤ 盒子分级：一天 2–4 次有意义的 Reveal，而不是每个对象都开一次 ──
+
+test("★ 一天最多 2 个主盒，其余降为小盒", () => {
+  const plan = planWith([day(1, [
+    activity({ order: 1, startTime: "09:00" }),
+    activity({ order: 2, startTime: "11:00" }),
+    activity({ order: 3, startTime: "14:00" }),
+    activity({ order: 4, startTime: "16:00" }),
+    activity({ order: 5, startTime: "18:00" }),
+  ])]);
+  const { boxes } = buildSchedule(plan, dnaWith());
+  assert.equal(boxes.filter((b) => b.tier === "main").length, 2,
+    "11:00 开、12:30 开、14:00 又开 —— 那是从惊喜变任务");
+  assert.equal(boxes.filter((b) => b.tier === "side").length, 3);
+});
+
+test("主盒选的是当天 Fit 最高的那两个", () => {
+  const plan = planWith([day(1, [
+    activity({ order: 1, startTime: "09:00", category: "风景名胜" }),
+    activity({ order: 2, startTime: "11:00", category: "餐饮服务" }),
+    activity({ order: 3, startTime: "14:00", category: "风景名胜" }),
+  ])]);
+  const { boxes } = buildSchedule(plan, dnaWith({ domains: { food: 0.95, outdoor: 0.02 } }));
+  const mainOrders = boxes.filter((b) => b.tier === "main")
+    .map((b) => b.primaryRef.kind === "activity" ? b.primaryRef.order : -1);
+  assert.ok(mainOrders.includes(2), "最对味的那项必须是主盒");
+});
+
+// ── ⑥ Minimum Necessary Reveal ──
+
+test("★ teaser 给出行动所必需的一切，但不给地点", () => {
+  const teaser = renderTeaser({
+    leaveBy: "06:30", durationMinutes: 120, walkingMeters: 1500,
+    outdoor: true, costCents: 0, emptyStomach: true,
+    transitInvolved: true, intensity: "medium", revealsDayBefore: true,
+  });
+  // 必需信息都在
+  assert.ok(teaser.includes("06:30"), "几点出门");
+  assert.ok(teaser.includes("室外"), "室内还是室外");
+  assert.ok(teaser.includes("1.5 km"), "步行强度");
+  assert.ok(teaser.includes("空腹"), "要不要空腹");
+  assert.ok(teaser.includes("公共交通"), "会不会坐车");
+  assert.ok(teaser.includes("天气"), "是否受天气影响");
+  // 但一个地点标识都没有
+  assert.equal(findLeak(teaser, { name: "大黄庄便民早市", address: "荣和巷" }), null);
+});
+
+test("拿不到步行距离时不猜 —— 宁可少说一行", () => {
+  const teaser = renderTeaser({
+    leaveBy: "10:00", durationMinutes: 60, walkingMeters: null, outdoor: null,
+    costCents: 0, emptyStomach: false, transitInvolved: false,
+    intensity: "low", revealsDayBefore: false,
+  });
+  assert.equal(teaser.includes("步行约"), false);
 });

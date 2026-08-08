@@ -84,13 +84,32 @@ function unlockAtFor(date: string, startTime: string): string {
   return `${date}T${hh}:${mm}:00+08:00`;
 }
 
+/**
+ * 盒子分级。
+ *
+ * ★ **不是每个活动都该是盒子。**
+ *   11:00 开盒、12:30 开盒、14:00 开盒、15:30 又开盒 —— 那是从惊喜变任务。
+ *   理想是一天 2–4 次**有意义的** Reveal，而不是把行程里每个数据库对象都开一遍。
+ *
+ *   main  一天 1–2 个，真正值得制造「卧槽，原来下午去这里」的核心体验
+ *   side  可选，折叠着问一句「附近还有个挺适合你的，要开吗？」
+ *
+ *   「应急盒」不是单独一行 —— 它就是每个盒预置的 B 方案，
+ *   只在天气突变、闭馆或用户说「换一个」时才浮出来。
+ */
+export type BoxTier = "main" | "side";
+
+/** 一天最多几个主盒。超过就变成小盒，否则 Reveal 会通胀成任务清单。 */
+const MAX_MAIN_PER_DAY = 2;
+
 export interface PlannedBox {
   seq: number;
   dayIndex: number;
   unlockAt: string;
   primaryRef: BoxRef;
   fitScore: number;
-  /** 当天 Fit 最高的那个 —— 拿最好的 teaser 与 B 方案 */
+  tier: BoxTier;
+  /** 当天 Fit 最高的那个 */
   isDayHeadline: boolean;
   /** 给 teaser 生成用，不写库 */
   experience: Experience;
@@ -116,7 +135,7 @@ export function buildSchedule(plan: TripPlan, dna: TravelerDNA): ScheduleResult 
   }));
 
   // ① 逐个活动算 Fit
-  const scored: Omit<PlannedBox, "seq" | "isDayHeadline">[] = [];
+  const scored: Omit<PlannedBox, "seq" | "isDayHeadline" | "tier">[] = [];
   for (const day of plan.days) {
     for (const activity of day.activities) {
       const experience = activityToExperience(day, activity);
@@ -137,19 +156,29 @@ export function buildSchedule(plan: TripPlan, dna: TravelerDNA): ScheduleResult 
   // ② 盒子按时间线排 —— 这是物理约束，Fit 不能推翻它
   scored.sort((a, b) => (a.unlockAt < b.unlockAt ? -1 : a.unlockAt > b.unlockAt ? 1 : 0));
 
-  // ③ 每天挑一个主盒：当天 Fit 最高
-  const bestPerDay = new Map<number, number>();
+  // ③ 分级：每天按 Fit 取前 MAX_MAIN_PER_DAY 个当主盒，其余是小盒
+  //    ★ 这一步决定了一天有几次「有意义的 Reveal」，不能让它通胀
+  const mainRefs = new Set<string>();
+  const headlineRefs = new Set<string>();
+  const byDay = new Map<number, typeof scored>();
   for (const s of scored) {
-    const cur = bestPerDay.get(s.dayIndex);
-    if (cur == null || s.fitScore > cur) bestPerDay.set(s.dayIndex, s.fitScore);
+    if (!byDay.has(s.dayIndex)) byDay.set(s.dayIndex, []);
+    byDay.get(s.dayIndex)!.push(s);
   }
-  const headlineTaken = new Set<number>();
+  for (const [, items] of byDay) {
+    const ranked = [...items].sort((a, b) => b.fitScore - a.fitScore);
+    ranked.slice(0, MAX_MAIN_PER_DAY).forEach((s) => mainRefs.add(encodeRef(s.primaryRef)));
+    if (ranked[0]) headlineRefs.add(encodeRef(ranked[0].primaryRef));
+  }
 
   const boxes: PlannedBox[] = scored.map((s, i) => {
-    const isDayHeadline = !headlineTaken.has(s.dayIndex)
-      && s.fitScore === bestPerDay.get(s.dayIndex);
-    if (isDayHeadline) headlineTaken.add(s.dayIndex);
-    return { ...s, seq: i + 1, isDayHeadline };
+    const key = encodeRef(s.primaryRef);
+    return {
+      ...s,
+      seq: i + 1,
+      tier: mainRefs.has(key) ? "main" : "side",
+      isDayHeadline: headlineRefs.has(key),
+    };
   });
 
   const maxFit = Math.max(...boxes.map((b) => b.fitScore));

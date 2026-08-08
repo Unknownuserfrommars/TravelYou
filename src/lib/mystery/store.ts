@@ -1,14 +1,16 @@
 import { all, get, nowIso, run, tx, uuid } from "@/lib/db";
 import { AppError } from "@/lib/errors";
-import { loadDNA } from "@/lib/profile/store";
+import { loadDNA, saveDNA } from "@/lib/profile/store";
 import { zTripPlan, type TripPlan, type TripRequest } from "@/lib/types/trip";
 import { buildFallbackPool, pickFallback, type FallbackCandidate } from "./fallback";
 import { buildSchedule } from "./schedule";
-import { safeTeaser } from "./teaser";
+import { extractFacts, safeTeaser } from "./teaser";
 import {
-  decodeRef, encodeRef,
-  type BoxContent, type BoxItem, type BoxView, type ConstraintAssurance,
+  decodeRef, encodeRef, zBoxReaction,
+  type BoxContent, type BoxItem, type BoxReaction, type BoxView,
+  type ConstraintAssurance, type RejectReason,
 } from "./types";
+import { REJECT_REASON_LABEL } from "./types";
 
 /**
  * 盲盒状态读写。
@@ -27,8 +29,8 @@ interface TripRow {
 export interface BoxRow {
   id: string; trip_id: string; seq: number; day_index: number;
   unlock_at: string; primary_ref: string; fallback_json: string | null;
-  teaser: string; fit_score: number;
-  opened_at: string | null; chosen: string | null; reaction: string | null;
+  teaser: string; fit_score: number; tier: string;
+  opened_at: string | null; chosen: string | null; reaction_json: string | null;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -76,29 +78,29 @@ export async function createMysteryTrip(userId: string, itineraryId: string): Pr
       const activity = resolveActivity(plan, box.primaryRef);
       if (!activity) continue;
 
-      const cityName = plan.days.find((d) => d.dayIndex === box.dayIndex)?.cityName ?? "";
+      const day = plan.days.find((d) => d.dayIndex === box.dayIndex);
+      const cityName = day?.cityName ?? "";
       const fallback = pickFallback(pool.get(cityName), activity.durationMinutes, takenFallbacks);
       if (fallback) takenFallbacks.add(fallback.poiId);
 
-      // ★ teaser 生成后立刻自检泄漏，泄底就退回兜底文案
-      const teaser = safeTeaser({
-        domain: box.experience.domain,
-        startTime: box.startTime,
-        durationMinutes: activity.durationMinutes,
-        ticketCents: activity.ticketCents,
-        revealsDayBefore: box.unlockAt.slice(0, 10) < (
-          plan.days.find((d) => d.dayIndex === box.dayIndex)?.date ?? box.unlockAt.slice(0, 10)
-        ),
-      }, { name: activity.name, address: activity.address });
+      // ★ Minimum Necessary Reveal：出门时间就是解锁时刻（已含赶路提前量）
+      const leaveBy = box.unlockAt.slice(11, 16);
+      const facts = day
+        ? extractFacts(day, activity, leaveBy, box.unlockAt.slice(0, 10) < day.date)
+        : null;
+      // ★ teaser 生成后立刻自检泄漏，泄底就逐级降解
+      const teaser = facts
+        ? safeTeaser(facts, { name: activity.name, address: activity.address })
+        : leaveBy;
 
       run(
         `insert into mystery_boxes
            (id, trip_id, seq, day_index, unlock_at, primary_ref, fallback_json,
-            teaser, fit_score, created_at)
-         values (?,?,?,?,?,?,?,?,?,?)`,
+            teaser, fit_score, tier, created_at)
+         values (?,?,?,?,?,?,?,?,?,?,?)`,
         uuid(), tripId, box.seq, box.dayIndex, box.unlockAt,
         encodeRef(box.primaryRef), fallback ? JSON.stringify(fallback) : null,
-        teaser, box.fitScore, ts,
+        teaser, box.fitScore, box.tier, ts,
       );
     }
   });
@@ -190,15 +192,21 @@ export function toBoxView(row: BoxRow, plan: TripPlan, now: string): BoxView {
   const base = {
     id: row.id, seq: row.seq, dayIndex: row.day_index,
     unlockAt: row.unlock_at, teaser: row.teaser,
+    tier: (row.tier === "main" ? "main" : "side") as "main" | "side",
   };
 
   if (row.opened_at) {
+    let reaction: BoxReaction | null = null;
+    if (row.reaction_json) {
+      const parsed = zBoxReaction.safeParse(JSON.parse(row.reaction_json));
+      if (parsed.success) reaction = parsed.data;
+    }
     return {
       ...base,
       state: "opened",
       openedAt: row.opened_at,
       chosen: (row.chosen as "primary" | "fallback") ?? "primary",
-      reaction: (row.reaction as "excited" | "meh" | "been" | null) ?? null,
+      reaction,
       content: revealContent(row, plan),
     };
   }
@@ -271,10 +279,25 @@ export function openBox(
   return toBoxView(fresh, loadPlan(row.itinerary_id), now);
 }
 
-/** 开盒后的反馈 —— 这就是 Discovery Hit 的测量点。 */
+/**
+ * 开盒后的反馈 —— **这就是 Discovery Hit 的测量点**。
+ *
+ * ★★ 存结构化对象而不是一个枚举字符串。这里沉淀的是整个产品最宝贵的数据：
+ *   **什么样的人，对什么样的 Experience，在付出什么代价时，会真正心动。**
+ *
+ * ★ 「换一个」时问的那句「哪一点没打动你」尤其值钱 ——
+ *   它把兜底变成了 Traveler DNA 的学习机会：不问，我们只知道他不喜欢；
+ *   问了，我们知道**为什么**，下一个盒才可能不一样。
+ */
 export function recordReaction(
-  userId: string, boxId: string, reaction: "excited" | "meh" | "been",
-): void {
+  userId: string,
+  boxId: string,
+  input: {
+    reaction: "love" | "maybe" | "meh" | "reject";
+    wasKnownBefore: boolean;
+    reason?: RejectReason | null;
+  },
+): BoxReaction {
   const row = get<{ user_id: string; opened_at: string | null }>(
     `select t.user_id, b.opened_at from mystery_boxes b
        join mystery_trips t on t.id = b.trip_id where b.id = ?`,
@@ -282,7 +305,66 @@ export function recordReaction(
   );
   if (!row || row.user_id !== userId) throw new AppError("E-JOB-404");
   if (!row.opened_at) throw new AppError("E-INPUT-006", "还没开的盒不能评价");
-  run("update mystery_boxes set reaction = ? where id = ?", reaction, boxId);
+
+  const reaction: BoxReaction = {
+    reaction: input.reaction,
+    // ★ Discovery Hit 的定义：原本不知道 **且** 现在真想去。缺一不可。
+    discoveryHit: !input.wasKnownBefore
+      && (input.reaction === "love" || input.reaction === "maybe"),
+    wasKnownBefore: input.wasKnownBefore,
+    fallbackRequested: input.reaction === "reject",
+    reason: input.reason ?? null,
+    at: nowIso(),
+  };
+
+  run("update mystery_boxes set reaction_json = ? where id = ?",
+    JSON.stringify(reaction), boxId);
+
+  if (reaction.reason) learnFromRejection(userId, reaction.reason);
+  return reaction;
+}
+
+/**
+ * 从「哪一点没打动你」学习。
+ *
+ * ★ 这是**用户亲手点的按钮**，不是模型从聊天里推断的 ——
+ *   所以不走出处校验（和 `markExperienced` 同理）：直接行为本身就是第一手事实。
+ *
+ * ★ 「就是想看另一个」不代表任何偏好，故意不学 ——
+ *   把好奇心当成厌恶，会把画像越调越窄。
+ */
+function learnFromRejection(userId: string, reason: RejectReason): void {
+  if (reason === "just_curious") return;
+
+  const dna = loadDNA(userId);
+  const next = structuredClone(dna);
+
+  switch (reason) {
+    case "too_tiring":
+      // 更怕折腾 → 降低绕路容忍、提高舒适需求
+      next.behavior.detourTolerance = clamp01((next.behavior.detourTolerance ?? 0.5) - 0.2);
+      next.behavior.comfortNeed = clamp01((next.behavior.comfortNeed ?? 0.5) + 0.2);
+      break;
+    case "want_easy":
+      next.defaults.pace = "relaxed";
+      next.behavior.comfortNeed = clamp01((next.behavior.comfortNeed ?? 0.5) + 0.15);
+      break;
+    case "not_my_thing":
+      // 主题不对味是**领域**信号，但一次拒绝不足以断定领域，先小幅下调执念强度
+      next.obsession.intensity = clamp01((next.obsession.intensity ?? 0.5) - 0.1);
+      break;
+  }
+
+  next.evidence = [
+    ...next.evidence.filter((e) => e.field !== "mystery.rejection"),
+    { field: "mystery.rejection", quote: REJECT_REASON_LABEL[reason], at: nowIso() },
+  ].slice(-40);
+  next.updatedAt = nowIso();
+  saveDNA(userId, next);
+}
+
+function clamp01(n: number): number {
+  return Math.max(0, Math.min(1, n));
 }
 
 // ─────────────────────────────────────────────────────────────
