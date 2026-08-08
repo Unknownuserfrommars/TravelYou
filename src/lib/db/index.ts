@@ -13,9 +13,34 @@ const g = globalThis as unknown as { __m48db?: DatabaseSync };
 function open(): DatabaseSync {
   const db = new DatabaseSync(DB_PATH);
   db.exec(SCHEMA_SQL);
+  migrateMysteryTrips(db);
   seedCatalog(db);
   startSweeperOnce();
   return db;
+}
+
+/**
+ * 旧版本允许同一用户同时存在多个 active 盲盒。迁移时保留最新一趟，
+ * 将更早的重复记录标记为已放弃，再用部分唯一索引把规则落到数据库层。
+ */
+function migrateMysteryTrips(db: DatabaseSync): void {
+  const ts = new Date().toISOString();
+  db.prepare(
+    `update mystery_trips
+        set status = 'abandoned', updated_at = ?
+      where status = 'active'
+        and exists (
+          select 1 from mystery_trips newer
+           where newer.user_id = mystery_trips.user_id
+             and newer.status = 'active'
+             and (newer.created_at > mystery_trips.created_at
+               or (newer.created_at = mystery_trips.created_at and newer.id > mystery_trips.id))
+        )`,
+  ).run(ts);
+  db.exec(
+    `create unique index if not exists mystery_trips_one_active
+       on mystery_trips (user_id) where status = 'active'`,
+  );
 }
 
 /**

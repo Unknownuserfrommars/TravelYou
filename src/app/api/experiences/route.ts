@@ -6,6 +6,7 @@ import { rankForUser } from "@/lib/experience/fit";
 import { DOMAIN_LABEL, zExperience } from "@/lib/experience/types";
 import { loadDNA, markExperienced } from "@/lib/profile/store";
 import { getPlaceProvider } from "@/lib/providers/place";
+import { resolveRouteDeviations } from "@/lib/experience/route-deviation";
 
 /**
  * 体验发现。
@@ -44,7 +45,10 @@ export async function POST(req: Request) {
     });
 
     const dna = loadDNA(user.id);
-    const ranked = rankForUser(experiences, dna, { routeAnchors, pool: experiences });
+    const routeDeviations = await resolveRouteDeviations(experiences, routeAnchors, provider);
+    const ranked = rankForUser(experiences, dna, {
+      routeAnchors, routeDeviations, pool: experiences,
+    });
 
     // 已经表过态的不再重复推
     const reacted = new Set(
@@ -79,9 +83,12 @@ export async function POST(req: Request) {
           finalScore: r.finalScore,
           // ★ 代价必须和推荐同屏展示，否则点「心动」零成本，标注会通胀作废
           cost: {
-            detourKm: Math.round(r.fit.breakdown.detourMeters / 1000),
+            detourKm: routeDeviations.get(r.experience.id)?.distanceMeters == null
+              ? null
+              : Math.round(r.fit.breakdown.detourMeters / 100) / 10,
             extraMinutes: r.fit.breakdown.extraMinutes,
             extraYuan: Math.round(r.fit.breakdown.extraCents / 100),
+            routeData: routeDeviations.get(r.experience.id) ?? null,
           },
           experienced: r.fit.breakdown.novelty === 0,
           reasons: r.fit.reasons,

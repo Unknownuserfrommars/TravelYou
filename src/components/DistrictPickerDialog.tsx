@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AreaOption, CityOption } from "@/lib/cities";
+import { countyAdminTypeLabel, type AreaOption, type CityOption } from "@/lib/cities";
 
 export function DistrictPickerDialog({
   city,
@@ -63,9 +63,11 @@ export function DistrictPickerDialog({
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 id="district-dialog-title" className="text-lg font-semibold">
-              选择 {city.officialName} 的区/县
+              选择 {city.officialName} 的县级行政区
             </h2>
-            <p className="muted mt-1 text-sm">可不限定；“全市”表示在全市范围内规划。</p>
+            <p className="muted mt-1 text-sm">
+              包含市辖区、县、县级市等；“区”只是行政建制，不代表位于主城区。
+            </p>
           </div>
           <button type="button" className="icon-btn" aria-label="关闭区县选择" onClick={onCancel}>×</button>
         </div>
@@ -106,7 +108,10 @@ export function DistrictPickerDialog({
                     checked={selectedCode === candidate.code}
                     onChange={() => setSelectedCode(candidate.code)}
                   />
-                  <span className="min-w-0 flex-1 truncate">{candidate.name}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{candidate.name}</span>
+                    <span className="muted block text-xs">{countyAdminTypeLabel(candidate)}</span>
+                  </span>
                   {candidate.officialCode && (
                     <span className="muted text-xs tabular-nums">{candidate.code}</span>
                   )}
@@ -117,7 +122,7 @@ export function DistrictPickerDialog({
           </>
         ) : (
           <p className="muted mt-3 rounded-lg border border-[var(--border)] p-3 text-sm">
-            该城市本身已是县级行政区，没有下一级区/县可选。
+            该地级行政区没有可用的县级行政区数据。
           </p>
         )}
 

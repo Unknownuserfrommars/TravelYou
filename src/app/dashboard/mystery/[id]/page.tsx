@@ -2,6 +2,7 @@
 
 import { use, useCallback, useEffect, useState } from "react";
 import type { MysteryTransportView } from "@/lib/mystery/access";
+import type { BudgetAmount } from "@/lib/types/trip";
 
 /**
  * 开盒界面。
@@ -43,7 +44,7 @@ interface BoxView {
 }
 
 interface TripView {
-  trip: { id: string; status: string; itineraryId: string };
+  trip: { id: string; status: string; itineraryId: string | null; trial?: boolean };
   transport: MysteryTransportView;
   boxes: BoxView[];
   openedCount: number;
@@ -66,12 +67,23 @@ function duration(minutes: number | null): string {
   return h ? `${h} 小时${m ? ` ${m} 分` : ""}` : `${m} 分钟`;
 }
 
+function yuan(cents: number): string {
+  return `¥${Math.round(cents / 100).toLocaleString("zh-CN")}`;
+}
+
+function amountText(amount: BudgetAmount): string {
+  return amount.kind === "exact"
+    ? yuan(amount.cents)
+    : `${yuan(amount.minCents)}–${yuan(amount.maxCents)}`;
+}
+
 export default function MysteryPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const [view, setView] = useState<TripView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
+  const [transportBusy, setTransportBusy] = useState<"refresh" | "confirm" | null>(null);
   const [known, setKnown] = useState<Record<string, boolean>>({});
   /** 上一次反馈让后面多少个盒子发生了变化 —— 闭环的可见证据 */
   const [adjusted, setAdjusted] = useState<number>(0);
@@ -114,6 +126,28 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
     }
   }
 
+  async function actOnTransport(action: "refresh" | "confirm") {
+    if (action === "confirm" && !window.confirm(
+      "确认后将锁定当前航班/车次；本次盲盒行程结束前不能更换为另一趟。确定继续吗？",
+    )) return;
+    setTransportBusy(action);
+    setError(null);
+    try {
+      const res = await fetch(`/api/mystery/${id}/transport`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message ?? "交通方案操作失败");
+      setView(data);
+    } catch (transportError) {
+      setError(transportError instanceof Error ? transportError.message : "交通方案操作失败");
+    } finally {
+      setTransportBusy(null);
+    }
+  }
+
   if (error) {
     return (
       <main className="mx-auto w-full max-w-3xl px-4 py-8">
@@ -138,8 +172,10 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
       <div className="mb-6">
         <h1 className="text-xl font-semibold tracking-tight">盲盒旅行</h1>
         <p className="muted mt-1 text-sm">
-          已开 {view.openedCount} / {view.totalCount} 个盒。
-          跨城交通你已经知道（要自己订票），到了之后的一切才是盲的。
+          {!view.trip.trial && `已开 ${view.openedCount} / ${view.totalCount} 个盒。`}
+          {view.transport.confirmed
+            ? "交通已经确认，到了之后的一切按时间揭晓。"
+            : "先从混合池抽取并确认交通，再进入活动盲盒。"}
           <a href="#mystery-transport" className="ml-2 underline">
             交通信息 →
           </a>
@@ -155,29 +191,69 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
       </div>
 
       <section id="mystery-transport" className="panel mb-6 p-4">
-        <h2 className="font-medium">需要提前确认的跨城交通</h2>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-medium">随机交通池</h2>
+            <p className="muted mt-1 text-xs">
+              火车与飞机同池抽取；航班会适度增权，但不会做成机械的五五开。
+            </p>
+          </div>
+          {view.transport.confirmed ? (
+            <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs text-emerald-800">
+              ✓ 已确认并锁定
+            </span>
+          ) : (
+            <span className="muted text-xs">
+              还可刷新 {view.transport.refreshesRemaining} 次
+            </span>
+          )}
+        </div>
         <p className="muted mt-1 text-xs">
           {view.transport.startDate} → {view.transport.endDate} · {view.transport.cities.join(" → ")}
         </p>
         <div className="mt-3 space-y-3">
           {view.transport.legs.map((leg) => {
-            const option = leg.options[0];
+            const ticket = leg.ticket;
             return (
               <div key={leg.legIndex} className="border-t pt-3 text-sm"
                 style={{ borderColor: "var(--border)" }}>
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <strong>{leg.fromCity} → {leg.toCity}</strong>
-                  <span>{INTERCITY_MODE_LABEL[leg.mode] ?? leg.mode}</span>
+                  <span>{INTERCITY_MODE_LABEL[ticket.mode] ?? ticket.mode}</span>
                 </div>
                 <p className="muted mt-1 text-xs">
                   {leg.departDate}
-                  {option?.providerRef ? ` · ${option.providerRef}` : ""}
-                  {option?.departTime && option?.arriveTime
-                    ? ` · ${option.departTime}–${option.arriveTime}` : ""}
-                  {option?.seatName ? ` · ${option.seatName}` : ""}
+                  {ticket.providerRef ? ` · ${ticket.providerRef}` : ""}
+                  {ticket.departTime && ticket.arriveTime
+                    ? ` · ${ticket.departTime}–${ticket.arriveTime}` : ""}
+                  {ticket.seatName ? ` · ${ticket.seatName}` : ""}
+                  {` · ${duration(ticket.durationMinutes)}`}
                 </p>
-                {option?.bookingUrl && (
-                  <a href={option.bookingUrl} target="_blank" rel="noreferrer"
+                {ticket.flightFare ? (
+                  <div className="mt-2 rounded-lg bg-[var(--bg)] p-3 text-xs">
+                    <p className="font-medium">含税价 {yuan(ticket.flightFare.totalCents)}</p>
+                    <p className="muted mt-1 tabular-nums">
+                      票面价 {yuan(ticket.flightFare.baseFareCents)}
+                      {` + 民航发展基金 ${yuan(ticket.flightFare.civilAviationFundCents)}`}
+                      {` + 燃油附加费 ${yuan(ticket.flightFare.fuelSurchargeCents)}`}
+                      {` = 含税 ${yuan(ticket.flightFare.totalCents)}`}
+                    </p>
+                    <p className="muted mt-1">
+                      税费按 2026-06-05 国内标准估算（儿童自动按减免规则）；出票页金额优先。
+                    </p>
+                    {ticket.amount.kind === "exact"
+                      && ticket.amount.cents !== ticket.flightFare.totalCents && (
+                      <p className="muted mt-1">
+                        含机场接驳的全段费用约 {yuan(ticket.amount.cents)}。
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-sm">票价 {amountText(ticket.amount)}</p>
+                )}
+                {ticket.availability && <p className="muted mt-1 text-xs">余票：{ticket.availability}</p>}
+                {ticket.bookingUrl && view.transport.confirmed && (
+                  <a href={ticket.bookingUrl} target="_blank" rel="noreferrer"
                     className="mt-1 inline-block text-xs underline">
                     前往购票平台确认 →
                   </a>
@@ -187,9 +263,39 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
           })}
           {!view.transport.legs.length && <p className="muted text-sm">本次没有跨城交通。</p>}
         </div>
+        {!view.transport.confirmed && view.transport.legs.length > 0 && (
+          <div className="mt-4 flex flex-wrap gap-2 border-t pt-4"
+            style={{ borderColor: "var(--border)" }}>
+            <button type="button" className="btn btn-ghost"
+              disabled={transportBusy !== null || view.transport.refreshesRemaining <= 0}
+              onClick={() => void actOnTransport("refresh")}>
+              {transportBusy === "refresh"
+                ? "正在重新抽取…"
+                : `换一组（剩 ${view.transport.refreshesRemaining} 次）`}
+            </button>
+            <button type="button" className="btn btn-primary"
+              disabled={transportBusy !== null}
+              onClick={() => void actOnTransport("confirm")}>
+              {transportBusy === "confirm" ? "确认中…" : "确认选择并锁定行程"}
+            </button>
+          </div>
+        )}
       </section>
 
-      {[...byDay.entries()].sort((a, b) => a[0] - b[0]).map(([dayIndex, boxes]) => (
+      {!view.transport.confirmed && (
+        <div className="panel p-4 text-sm">
+          🔒 活动盲盒会在你确认交通后出现；确认前服务端不会下发任何活动提示。
+        </div>
+      )}
+
+      {view.trip.trial && view.transport.confirmed && (
+        <div className="panel p-4 text-sm">
+          ✅ 本次交通盲盒测试已确认。当前测试入口只验证真实票池、刷新和锁定规则，
+          不会额外生成收费的活动行程。
+        </div>
+      )}
+
+      {view.transport.confirmed && [...byDay.entries()].sort((a, b) => a[0] - b[0]).map(([dayIndex, boxes]) => (
         <section key={dayIndex} className="mb-6">
           <h2 className="muted mb-2 text-xs">第 {dayIndex} 天</h2>
           <div className="space-y-3">

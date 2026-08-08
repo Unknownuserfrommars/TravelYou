@@ -1,7 +1,12 @@
 import { all, get, nowIso, run, tx, uuid } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { loadDNA, saveDNA } from "@/lib/profile/store";
-import { zTripPlan, type TripPlan, type TripRequest } from "@/lib/types/trip";
+import {
+  zTripPlan,
+  type IntercityMode,
+  type TripPlan,
+  type TripRequest,
+} from "@/lib/types/trip";
 import { buildFallbackPool, pickFallback, type FallbackCandidate } from "./fallback";
 import { buildSchedule } from "./schedule";
 import { extractFacts, safeTeaser } from "./teaser";
@@ -11,7 +16,22 @@ import {
   type ConstraintAssurance, type RejectReason,
 } from "./types";
 import { REJECT_REASON_LABEL } from "./types";
-import { projectMysteryTransport, type MysteryTransportView } from "./access";
+import {
+  projectMysteryTransport,
+  abandonUnconfirmedMysteryTrips,
+  lockedMysteryTripId,
+  type MysteryTransportView,
+} from "./access";
+import {
+  MAX_TRANSPORT_REFRESHES,
+  buildTransportPool,
+  drawTransport,
+  fallbackTransportPool,
+  parseTransportDraw,
+  parseTransportPool,
+  type MysteryTransportDraw,
+  type MysteryTransportPool,
+} from "./transport";
 
 /**
  * 盲盒状态读写。
@@ -34,6 +54,28 @@ export interface BoxRow {
   opened_at: string | null; chosen: string | null; reaction_json: string | null;
 }
 
+interface TransportStateRow {
+  trip_id: string;
+  pool_json: string;
+  current_draw_json: string;
+  refreshes_used: number;
+  confirmed_at: string | null;
+  confirmed_draw_json: string | null;
+  updated_at: string;
+}
+
+/**
+ * The time gate applies only to a box's first reveal. Once a box has an
+ * opened_at timestamp, later reactions and primary/fallback switches must
+ * remain available even if test data was opened with an injected future time.
+ */
+export function isBoxTimeLocked(
+  row: Pick<BoxRow, "opened_at" | "unlock_at">,
+  now: string,
+): boolean {
+  return !row.opened_at && now < row.unlock_at;
+}
+
 // ─────────────────────────────────────────────────────────────
 // 创建
 // ─────────────────────────────────────────────────────────────
@@ -47,6 +89,8 @@ export interface CreateResult {
 }
 
 export async function createMysteryTrip(userId: string, itineraryId: string): Promise<CreateResult> {
+  if (lockedMysteryTripId(userId)) throw new AppError("E-MYSTERY-001");
+
   const row = get<{ trip_plan: string; trip_request: string; user_id: string }>(
     "select trip_plan, trip_request, user_id from itineraries where id = ?",
     itineraryId,
@@ -62,17 +106,43 @@ export async function createMysteryTrip(userId: string, itineraryId: string): Pr
   const schedule = buildSchedule(plan, dna);
   if (!schedule.boxes.length) throw new AppError("E-INPUT-006", "这份行程没有可做成盲盒的内容");
 
-  const pool = await buildFallbackPool(plan, dna, request.interests ?? []);
+  const [pool, transportPool] = await Promise.all([
+    buildFallbackPool(plan, dna, request.interests ?? []),
+    buildTransportPool(
+      plan,
+      request,
+      dna.constraints.avoidModes.filter((mode): mode is IntercityMode =>
+        ["flight", "highspeed_rail", "train", "bus", "car"].includes(mode)),
+    ),
+  ]);
+  const transportDraw = drawTransport(transportPool);
   const takenFallbacks = new Set<string>();
 
   const tripId = uuid();
   const ts = nowIso();
 
   tx(() => {
+    if (lockedMysteryTripId(userId)) throw new AppError("E-MYSTERY-001");
+    abandonUnconfirmedMysteryTrips(userId, ts);
+
     run(
       `insert into mystery_trips (id, user_id, itinerary_id, status, created_at, updated_at)
        values (?,?,?,'active',?,?)`,
       tripId, userId, itineraryId, ts, ts,
+    );
+
+    const autoConfirmed = transportDraw.legs.length === 0 ? ts : null;
+    run(
+      `insert into mystery_transport_state
+         (trip_id, pool_json, current_draw_json, refreshes_used,
+          confirmed_at, confirmed_draw_json, updated_at)
+       values (?,?,?,0,?,?,?)`,
+      tripId,
+      JSON.stringify(transportPool),
+      JSON.stringify(transportDraw),
+      autoConfirmed,
+      autoConfirmed ? JSON.stringify(transportDraw) : null,
+      ts,
     );
 
     for (const box of schedule.boxes) {
@@ -159,11 +229,46 @@ function buildAssurances(
 // ─────────────────────────────────────────────────────────────
 
 export interface TripView {
-  trip: { id: string; status: string; itineraryId: string };
+  trip: { id: string; status: string; itineraryId: string | null; trial?: boolean };
   transport: MysteryTransportView;
   boxes: BoxView[];
   openedCount: number;
   totalCount: number;
+}
+
+/** 为旧盲盒补上交通状态；已经开过盒子的旧行程视为已确认，避免升级后倒退。 */
+function ensureTransportState(trip: TripRow, plan: TripPlan): TransportStateRow {
+  const existing = get<TransportStateRow>(
+    "select * from mystery_transport_state where trip_id = ?",
+    trip.id,
+  );
+  if (existing) return existing;
+
+  const pool = fallbackTransportPool(plan);
+  const draw = drawTransport(pool, null, () => 0);
+  const opened = get<{ n: number }>(
+    "select count(*) n from mystery_boxes where trip_id = ? and opened_at is not null",
+    trip.id,
+  )?.n ?? 0;
+  const ts = nowIso();
+  const confirmedAt = opened > 0 || trip.status !== "active" || draw.legs.length === 0 ? ts : null;
+  run(
+    `insert into mystery_transport_state
+       (trip_id, pool_json, current_draw_json, refreshes_used,
+        confirmed_at, confirmed_draw_json, updated_at)
+     values (?,?,?,0,?,?,?)
+     on conflict(trip_id) do nothing`,
+    trip.id,
+    JSON.stringify(pool),
+    JSON.stringify(draw),
+    confirmedAt,
+    confirmedAt ? JSON.stringify(draw) : null,
+    ts,
+  );
+  return get<TransportStateRow>(
+    "select * from mystery_transport_state where trip_id = ?",
+    trip.id,
+  )!;
 }
 
 export function getTripView(userId: string, tripId: string, now = nowIso()): TripView {
@@ -173,14 +278,26 @@ export function getTripView(userId: string, tripId: string, now = nowIso()): Tri
   if (!trip) throw new AppError("E-JOB-404");
 
   const plan = loadPlan(trip.itinerary_id);
+  const transportState = ensureTransportState(trip, plan);
+  const currentDraw = parseTransportDraw(
+    transportState.confirmed_draw_json ?? transportState.current_draw_json,
+  );
   const rows = all<BoxRow>(
     "select * from mystery_boxes where trip_id = ? order by seq", tripId,
   );
 
-  const boxes = rows.map((r) => toBoxView(r, plan, now));
+  // 交通尚未确认时连 teaser 也不下发；用户确认整趟行程后才进入活动揭晓阶段。
+  const boxes = transportState.confirmed_at
+    ? rows.map((r) => toBoxView(r, plan, now))
+    : [];
   return {
     trip: { id: trip.id, status: trip.status, itineraryId: trip.itinerary_id },
-    transport: projectMysteryTransport(plan),
+    transport: projectMysteryTransport(
+      plan,
+      currentDraw,
+      transportState.refreshes_used,
+      transportState.confirmed_at,
+    ),
     boxes,
     openedCount: rows.filter((r) => r.opened_at).length,
     totalCount: rows.length,
@@ -246,6 +363,98 @@ function revealContent(row: BoxRow, plan: TripPlan): BoxContent {
 }
 
 // ─────────────────────────────────────────────────────────────
+// 交通抽取、刷新与确认
+// ─────────────────────────────────────────────────────────────
+
+function ownedTrip(userId: string, tripId: string): TripRow {
+  const trip = get<TripRow>(
+    "select * from mystery_trips where id = ? and user_id = ?",
+    tripId, userId,
+  );
+  if (!trip) throw new AppError("E-JOB-404");
+  return trip;
+}
+
+function hasAnotherDraw(pool: MysteryTransportPool, current: MysteryTransportDraw): boolean {
+  const currentByLeg = new Map(current.legs.map((leg) => [leg.legIndex, leg.ticket.id]));
+  return pool.legs.some((leg) =>
+    leg.candidates.some((candidate) => candidate.id !== currentByLeg.get(leg.legIndex)));
+}
+
+export async function refreshMysteryTransport(userId: string, tripId: string): Promise<TripView> {
+  const trip = ownedTrip(userId, tripId);
+  if (trip.status !== "active") throw new AppError("E-MYSTERY-002");
+  const plan = loadPlan(trip.itinerary_id);
+  const initialState = ensureTransportState(trip, plan);
+  if (initialState.confirmed_at) throw new AppError("E-MYSTERY-002");
+  if (initialState.refreshes_used >= MAX_TRANSPORT_REFRESHES) {
+    throw new AppError("E-MYSTERY-003");
+  }
+
+  let pool = parseTransportPool(initialState.pool_json) ?? fallbackTransportPool(plan);
+  if (!pool.enriched) {
+    const itinerary = get<{ trip_request: string }>(
+      "select trip_request from itineraries where id = ?",
+      trip.itinerary_id,
+    );
+    if (itinerary) {
+      const request = JSON.parse(itinerary.trip_request) as TripRequest;
+      const dna = loadDNA(userId);
+      pool = await buildTransportPool(plan, request, dna.constraints.avoidModes);
+    }
+  }
+
+  const initialDraw = parseTransportDraw(initialState.current_draw_json);
+  if (!initialDraw || !hasAnotherDraw(pool, initialDraw)) {
+    throw new AppError("E-MYSTERY-005");
+  }
+
+  tx(() => {
+    const latest = get<TransportStateRow>(
+      "select * from mystery_transport_state where trip_id = ?",
+      tripId,
+    );
+    if (!latest) throw new AppError("E-INTERNAL-001", "交通抽取状态不存在");
+    if (latest.confirmed_at) throw new AppError("E-MYSTERY-002");
+    if (latest.refreshes_used >= MAX_TRANSPORT_REFRESHES) {
+      throw new AppError("E-MYSTERY-003");
+    }
+    const current = parseTransportDraw(latest.current_draw_json);
+    if (!current) throw new AppError("E-INTERNAL-001", "交通抽取数据不合法");
+    const latestPool = parseTransportPool(latest.pool_json);
+    const effectivePool = latestPool?.enriched ? latestPool : pool;
+    if (!hasAnotherDraw(effectivePool, current)) throw new AppError("E-MYSTERY-005");
+    const next = drawTransport(effectivePool, current);
+    run(
+      `update mystery_transport_state
+          set pool_json = ?, current_draw_json = ?, refreshes_used = refreshes_used + 1,
+              updated_at = ?
+        where trip_id = ?`,
+      JSON.stringify(effectivePool), JSON.stringify(next), nowIso(), tripId,
+    );
+  });
+
+  return getTripView(userId, tripId);
+}
+
+export function confirmMysteryTransport(userId: string, tripId: string): TripView {
+  const trip = ownedTrip(userId, tripId);
+  if (trip.status !== "active") throw new AppError("E-MYSTERY-002");
+  const plan = loadPlan(trip.itinerary_id);
+  const state = ensureTransportState(trip, plan);
+  if (!state.confirmed_at) {
+    const ts = nowIso();
+    run(
+      `update mystery_transport_state
+          set confirmed_at = ?, confirmed_draw_json = current_draw_json, updated_at = ?
+        where trip_id = ? and confirmed_at is null`,
+      ts, ts, tripId,
+    );
+  }
+  return getTripView(userId, tripId);
+}
+
+// ─────────────────────────────────────────────────────────────
 // 开盒
 // ─────────────────────────────────────────────────────────────
 
@@ -260,8 +469,15 @@ export function openBox(
   );
   if (!row || row.user_id !== userId) throw new AppError("E-JOB-404");
 
+  const trip = get<TripRow>("select * from mystery_trips where id = ?", row.trip_id);
+  if (!trip) throw new AppError("E-JOB-404");
+  const transportState = ensureTransportState(trip, loadPlan(row.itinerary_id));
+  if (!row.opened_at && !transportState.confirmed_at) {
+    throw new AppError("E-MYSTERY-004");
+  }
+
   // ★ 时间门在服务端校验。前端算错或被改都不影响这里。
-  if (now < row.unlock_at) {
+  if (isBoxTimeLocked(row, now)) {
     throw new AppError("E-INPUT-006", `这个盒还没到开启时间（${row.unlock_at}）`);
   }
   if (chosen === "fallback" && !row.fallback_json) {

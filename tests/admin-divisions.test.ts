@@ -3,9 +3,12 @@ import { test } from "node:test";
 import {
   ADMIN_DIVISION_METADATA,
   ADMIN_DIVISION_STATS,
+  ADMINISTRATIVE_CITY_OPTIONS,
   CITY_OPTIONS,
   MAINLAND_COUNTY_CODES,
+  countyAdminTypeLabel,
   findAdministrativeCity,
+  findAdministrativeLevelOne,
   findCity,
   searchAdministrativeCities,
   searchCities,
@@ -48,14 +51,32 @@ test("搜索区县会返回上级城市并预选命中的区县", () => {
 });
 
 test("目的地一级菜单显示地级行政区，县级行政区归入第二级", () => {
-  assert.ok(searchAdministrativeCities("").every((city) => city.level !== "county_city"));
+  assert.ok(ADMINISTRATIVE_CITY_OPTIONS.every((city) =>
+    ["municipality", "prefecture", "province_direct", "special"].includes(city.level)));
+  assert.equal(findAdministrativeLevelOne("义乌市"), undefined);
+  assert.equal(findAdministrativeLevelOne("金华市")?.officialName, "金华市");
+
   const yiwu = findAdministrativeCity("义乌市");
   assert.equal(yiwu?.officialName, "金华市");
   assert.equal(yiwu?.matchedArea?.name, "义乌市");
 
-  const searched = searchAdministrativeCities("临安区", 5, true)[0];
-  assert.equal(searched.officialName, "杭州市");
-  assert.equal(searched.matchedArea?.name, "临安区");
+  assert.deepEqual(searchAdministrativeCities("临安区", 5, true), []);
+  assert.ok(searchAdministrativeCities("杭州").every((city) => !city.matchedArea));
+});
+
+test("所有县级行政区都只存在于目的地二级菜单", () => {
+  const firstLevelCodes = new Set(ADMINISTRATIVE_CITY_OPTIONS.map((city) => city.code));
+  const secondLevelCodes = new Set(ADMINISTRATIVE_CITY_OPTIONS.flatMap((city) =>
+    city.areas.map((candidate) => candidate.code)));
+  const missing = MAINLAND_COUNTY_CODES.filter((code) => !secondLevelCodes.has(code));
+
+  assert.deepEqual(missing, [], `二级菜单缺少：${missing.join("、")}`);
+  assert.ok(MAINLAND_COUNTY_CODES.every((code) => !firstLevelCodes.has(code)));
+  assert.equal(countyAdminTypeLabel({ code: "330782", name: "义乌市", officialCode: true }), "县级市");
+  assert.equal(
+    countyAdminTypeLabel({ code: "330112", name: "临安区", officialCode: true }),
+    "市辖区 ≠ 主城区",
+  );
 });
 
 test("港澳台地方单位按各自官方口径补齐", () => {

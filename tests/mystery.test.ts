@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { toBoxView, type BoxRow } from "@/lib/mystery/store";
+import { isBoxTimeLocked, toBoxView, type BoxRow } from "@/lib/mystery/store";
 import { buildSchedule } from "@/lib/mystery/schedule";
 import { findLeak, renderTeaser, safeTeaser } from "@/lib/mystery/teaser";
 import { pickFallback, type FallbackCandidate } from "@/lib/mystery/fallback";
 import { decodeRef, encodeRef } from "@/lib/mystery/types";
 import { projectMysteryTransport } from "@/lib/mystery/access";
+import {
+  domesticFlightFare,
+  drawTransport,
+  mixedTransportWeights,
+  type MysteryTicketOption,
+} from "@/lib/mystery/transport";
 import { emptyDNA, type TravelerDNA } from "@/lib/profile/dna";
-import type { TripPlan } from "@/lib/types/trip";
+import type { IntercityMode, TripPlan } from "@/lib/types/trip";
 
 /**
  * 盲盒的不变式。
@@ -19,6 +25,17 @@ import type { TripPlan } from "@/lib/types/trip";
  */
 
 const NOW = "2026-09-01T10:00:00+08:00";
+
+function ticket(id: string, mode: IntercityMode): MysteryTicketOption {
+  return {
+    id, mode, providerRef: id, departTime: "08:00", arriveTime: "10:00",
+    durationMinutes: 120, vehicleMinutes: 120,
+    amount: { kind: "exact", cents: 50_000 }, sourceType: "live",
+    provider: mode === "flight" ? "variflight" : "12306-mcp", fetchedAt: NOW,
+    bookingUrl: null, fromStation: null, toStation: null, seatName: null,
+    availability: "有", note: null, segments: [], flightFare: null,
+  };
+}
 
 function boxRow(over: Partial<BoxRow> = {}): BoxRow {
   return {
@@ -72,6 +89,15 @@ test("★★ 到点但没点开：依然不给内容，必须用户亲手开", (
     "到点只是可以开了，不等于已经开了 —— 开盒必须是用户的动作");
 });
 
+test("已开的盒可以继续评价，即使它由测试时钟提前打开", () => {
+  const futureUnlock = "2026-09-09T18:00:00+08:00";
+  assert.equal(isBoxTimeLocked({ opened_at: null, unlock_at: futureUnlock }, NOW), true);
+  assert.equal(isBoxTimeLocked({
+    opened_at: "2099-01-01T00:00:00+08:00",
+    unlock_at: futureUnlock,
+  }, NOW), false, "opened_at 已存在时，时间门不能再拦反馈或切换备选");
+});
+
 test("已开的盒才有内容", () => {
   const plan = planWith([day(1, [activity({ name: "灵隐寺" })])]);
   const view = toBoxView(
@@ -105,6 +131,55 @@ test("★★ 普通行程入口只能给盲盒暴露跨城交通，不能带出�
   assert.ok(safe.includes("上海") && safe.includes("杭州"), "订票所需城市必须保留");
   assert.equal(safe.includes("绝密景点"), false);
   assert.equal(safe.includes("秘密路 88 号"), false);
+});
+
+test("机票票面价、民航发展基金和燃油附加费能组成清楚的含税算式", () => {
+  const short = domesticFlightFare(62_000, 700_000, 1);
+  assert.deepEqual(short, {
+    baseFareCents: 62_000,
+    civilAviationFundCents: 5_000,
+    fuelSurchargeCents: 8_000,
+    totalCents: 75_000,
+    estimated: true,
+    policyAsOf: "2026-06-05",
+  });
+  assert.equal(domesticFlightFare(62_000, 900_000, 2).totalCents, 102_000);
+  assert.equal(
+    domesticFlightFare(100_000, 900_000, { count: 2, children: 1 }).totalCents,
+    127_500,
+    "儿童免民航发展基金且燃油附加减半",
+  );
+});
+
+test("火车和飞机同池抽取，少量航班被增权但总概率不做成五五开", () => {
+  const candidates = [
+    ticket("G1", "highspeed_rail"),
+    ticket("G2", "highspeed_rail"),
+    ticket("K1", "train"),
+    ticket("MU1", "flight"),
+  ];
+  const weights = mixedTransportWeights(candidates);
+  const flight = weights.find((entry) => entry.ticket.mode === "flight")!;
+  const share = flight.weight / weights.reduce((sum, entry) => sum + entry.weight, 0);
+  assert.equal(share, 0.4);
+  assert.notEqual(share, 0.5);
+
+  const draw = drawTransport({
+    enriched: true,
+    legs: [{ legIndex: 0, fromCity: "上海", toCity: "北京", departDate: "2026-09-01", candidates }],
+  }, null, () => 0.7);
+  assert.equal(draw.legs[0].ticket.id, "MU1");
+});
+
+test("刷新时有其它候选就不会抽回同一张票", () => {
+  const candidates = [ticket("G1", "highspeed_rail"), ticket("MU1", "flight")];
+  const pool = {
+    enriched: true,
+    legs: [{ legIndex: 0, fromCity: "上海", toCity: "北京", departDate: "2026-09-01", candidates }],
+  };
+  const first = drawTransport(pool, null, () => 0);
+  const second = drawTransport(pool, first, () => 0);
+  assert.notEqual(second.legs[0].ticket.id, first.legs[0].ticket.id);
 });
 
 // ── ② teaser 不泄底 ──

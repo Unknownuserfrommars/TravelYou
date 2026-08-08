@@ -4,6 +4,7 @@ import {
 import { estimateIntercityPrice } from "@/lib/providers/pricing/estimate";
 import { hasExperienced, type TravelerDNA } from "@/lib/profile/dna";
 import { DOMAIN_LABEL, type Experience, type ExperienceDomain } from "./types";
+import type { RouteDeviation } from "./route-deviation";
 
 /**
  * ② Personal Fit —— 这个体验对**这个人**有多值得。
@@ -62,6 +63,8 @@ export interface RankedExperience {
 
 export interface FitContext {
   routeAnchors: { name: string; location: { lng: number; lat: number } }[];
+  /** Live route distance/time keyed by experience id. */
+  routeDeviations?: ReadonlyMap<string, RouteDeviation>;
   /** 其余候选，用来算组合价值 */
   pool?: Experience[];
 }
@@ -126,6 +129,8 @@ const LEGACY_INTEREST_DOMAIN: Partial<Record<ExperienceDomain, string>> = {
 
 /** 到既有路线的最短距离。 */
 function detourMetersOf(exp: Experience, ctx: FitContext): number {
+  const routed = ctx.routeDeviations?.get(exp.id)?.distanceMeters;
+  if (routed != null) return Math.max(0, Math.round(routed));
   if (!exp.anchors.length || !ctx.routeAnchors.length) return 0;
   let min = Infinity;
   for (const a of exp.anchors) {
@@ -211,8 +216,13 @@ export function scoreFit(
   const maxDetour = dna.obsession.maxDetourMeters ?? DEFAULT_MAX_DETOUR_METERS;
   const detourPenalty = clamp01(detourMeters / Math.max(1, maxDetour));
 
-  // 接驳时间用铁路系数估（保守），再加上体验本身的时长
-  const accessMinutes = detourMeters > 0 ? estimateRailMinutes(detourMeters) : 0;
+  // 优先用路径服务返回的接驳时间；拿不到时才用铁路系数保守估算。
+  const routedMinutes = ctx.routeDeviations?.get(exp.id)?.durationMinutes;
+  // A rail experience's own duration already is the branch journey. Adding a
+  // driving access duration would count the same Shanghai→Kunshan leg twice.
+  const accessMinutes = exp.domain === "rail" ? 0
+    : routedMinutes != null ? routedMinutes
+      : detourMeters > 0 ? estimateRailMinutes(detourMeters) : 0;
   const ownMinutes = numericFact(exp, "历时分钟")
     ?? (numericFact(exp, "历时小时") != null
       ? Math.round((numericFact(exp, "历时小时") as number) * 60)
@@ -224,7 +234,7 @@ export function scoreFit(
   // ★ 必须按距离切换计价方式。原先一律走市内交通计价，
   //   于是「绕 374 公里去霞浦」被按打车算成 ¥1176 —— 没人会打车去 374 公里外，
   //   那是坐火车。城际距离用铁路估价，否则远处的体验会被凭空罚死。
-  const accessCents = detourMeters <= 0 ? 0
+  const accessCents = exp.domain === "rail" || detourMeters <= 0 ? 0
     : detourMeters >= INTERCITY_SCALE_METERS
       // 城际估价返回的是区间，取中值用于展示
       ? midCents(estimateIntercityPrice(pickRailMode(detourMeters), detourMeters, 1))

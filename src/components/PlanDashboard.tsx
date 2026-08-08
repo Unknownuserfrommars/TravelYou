@@ -8,8 +8,20 @@ import { CityCombobox } from "@/components/CityCombobox";
 import { DistrictPickerDialog } from "@/components/DistrictPickerDialog";
 import { FieldLabel, InfoHint } from "@/components/InfoHint";
 import {
-  findAdministrativeCity, findCity, getCityByCode, type AreaOption, type CityOption,
+  findAdministrativeCity, findAdministrativeLevelOne, findCity, getCityByCode,
+  type AreaOption, type CityOption,
 } from "@/lib/cities";
+import {
+  isQuoteUsable,
+  parsePlanDraft,
+  PLAN_DRAFT_STORAGE_KEY,
+  serializePlanDraft,
+  type PlanDestinationChoice,
+  type PlanGroupType,
+  type PlanProgress,
+  type PlanQuote,
+  type PlanSuggestion,
+} from "@/lib/plan-draft";
 
 const INTERESTS = ["历史", "人文", "自然", "美食", "购物", "摄影", "亲子", "夜生活"];
 const MODE_LABELS: Record<string, string> = {
@@ -27,7 +39,7 @@ const GROUP_TYPES = [
   { v: "with_elderly", l: "带老人", hint: "需填成人与老人人数" },
 ] as const;
 
-type GroupType = (typeof GROUP_TYPES)[number]["v"];
+type GroupType = PlanGroupType;
 
 const UNKNOWN_BUDGET = -1;
 
@@ -46,15 +58,9 @@ const HINTS = {
 } as const;
 
 interface Plan { id: string; displayName: string; modelId: string; thinking: boolean; baseCredits: number }
-interface Quote { quoteId: string; quotedCredits: number; tripDays: number; available: number; sufficient: boolean }
-interface Suggestion { suggestedOrder: string[]; savedMinutes: number; changed: boolean; estimated: boolean }
-
-interface DestinationChoice {
-  cityName: string;
-  cityCode?: string;
-  areaName?: string;
-  areaCode?: string;
-}
+type Quote = PlanQuote;
+type Suggestion = PlanSuggestion;
+type DestinationChoice = PlanDestinationChoice;
 
 function destination(cityName: string): DestinationChoice {
   const city = findCity(cityName);
@@ -89,15 +95,18 @@ export default function PlanPage() {
   /** 画像里的硬性要求：表单上没有对应控件，但生成时确实会生效，必须显式告知 */
   const [avoidModes, setAvoidModes] = useState<string[]>([]);
 
-  const [originCity, setOriginCity] = useState("上海");
-  const [returnCity, setReturnCity] = useState("");
+  const [originSelection, setOriginSelection] = useState<DestinationChoice>(destination("上海"));
+  const [returnSelection, setReturnSelection] = useState<DestinationChoice>({ cityName: "" });
+  const originCity = originSelection.cityName;
+  const returnCity = returnSelection.cityName;
   const [startDate, setStartDate] = useState(today(7));
   const [endDate, setEndDate] = useState(today(10));
   const [cities, setCities] = useState<DestinationChoice[]>([
     destination("北京"), destination("天津"),
   ]);
   const [districtPicker, setDistrictPicker] = useState<{
-    index: number;
+    target: "origin" | "return" | "destination";
+    index?: number;
     city: CityOption;
     value: AreaOption | null;
   } | null>(null);
@@ -121,11 +130,52 @@ export default function PlanPage() {
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
-  const [progress, setProgress] = useState<{ stageLabel: string | null; progress: number } | null>(null);
+  const [progress, setProgress] = useState<PlanProgress | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [draftReady, setDraftReady] = useState(false);
 
   useEffect(() => {
+    // 页面间导航会卸载规划页。先同步恢复会话草稿，再加载画像；
+    // 有草稿时画像只继续提供硬约束，不能覆盖用户已经改过的表单。
+    let rawDraft: string | null = null;
+    try {
+      rawDraft = window.sessionStorage.getItem(PLAN_DRAFT_STORAGE_KEY);
+    } catch {
+      // 某些隐私模式会禁用 Storage；这种情况下继续使用内存状态即可。
+    }
+    const restoredDraft = parsePlanDraft(rawDraft);
+    if (rawDraft && !restoredDraft) {
+      try { window.sessionStorage.removeItem(PLAN_DRAFT_STORAGE_KEY); } catch { /* 同上 */ }
+    }
+    if (restoredDraft) {
+      const form = restoredDraft.form;
+      setOriginSelection(form.originSelection ?? destination(form.originCity));
+      setReturnSelection(form.returnSelection ?? destination(form.returnCity));
+      setStartDate(form.startDate);
+      setEndDate(form.endDate);
+      setCities(form.cities);
+      setGroupType(form.groupType);
+      setFriendsCount(form.friendsCount);
+      setAdults(form.adults);
+      setChildren(form.children);
+      setElderly(form.elderly);
+      setBudgetKnown(form.budgetKnown);
+      setBudgetYuan(form.budgetYuan);
+      setInterests(form.interests);
+      setPace(form.pace);
+      setBudgetMode(form.budgetMode);
+      setSpecial(form.special);
+      setAllowNearbyCityExpansion(form.allowNearbyCityExpansion);
+      setPlanId(form.planId);
+      setSuggestion(restoredDraft.runtime.suggestion);
+      setQuote(isQuoteUsable(restoredDraft.runtime.quote) ? restoredDraft.runtime.quote : null);
+      setJobId(restoredDraft.runtime.jobId);
+      setProgress(restoredDraft.runtime.progress);
+      setBusy(Boolean(restoredDraft.runtime.jobId));
+    }
+    setDraftReady(true);
+
     if (!AUTH_DISABLED) {
       fetch("/api/me").then((r) => r.json()).then((d) => setAuthed(Boolean(d.user))).catch(() => setAuthed(false));
     }
@@ -149,6 +199,7 @@ export default function PlanPage() {
         specialRequirements?: string;
       };
       if (p.avoidModes?.length) setAvoidModes(p.avoidModes);
+      if (restoredDraft) return;
       const filled: string[] = [];
       if (p.interests?.length) { setInterests(p.interests); filled.push("兴趣"); }
       if (p.pace) { setPace(p.pace); filled.push("节奏"); }
@@ -170,10 +221,28 @@ export default function PlanPage() {
         }
         if (p.travelers?.count) filled.push("人数");
       }
-      const prefillOrigin = p.originCity ? findCity(p.originCity) : undefined;
-      if (prefillOrigin) { setOriginCity(prefillOrigin.name); filled.push("出发地"); }
-      const prefillReturn = p.returnCity ? findCity(p.returnCity) : undefined;
-      if (prefillReturn) { setReturnCity(prefillReturn.name); filled.push("返程地"); }
+      const prefillOrigin = p.originCity ? findAdministrativeCity(p.originCity) : undefined;
+      if (prefillOrigin) {
+        setOriginSelection({
+          cityName: prefillOrigin.name,
+          cityCode: prefillOrigin.code,
+          ...(prefillOrigin.matchedArea
+            ? { areaName: prefillOrigin.matchedArea.name, areaCode: prefillOrigin.matchedArea.code }
+            : {}),
+        });
+        filled.push("出发地");
+      }
+      const prefillReturn = p.returnCity ? findAdministrativeCity(p.returnCity) : undefined;
+      if (prefillReturn) {
+        setReturnSelection({
+          cityName: prefillReturn.name,
+          cityCode: prefillReturn.code,
+          ...(prefillReturn.matchedArea
+            ? { areaName: prefillReturn.matchedArea.name, areaCode: prefillReturn.matchedArea.code }
+            : {}),
+        });
+        filled.push("返程地");
+      }
       if (p.destinations?.length) {
         const resolved = p.destinations
           .map(destinationFromPrefill)
@@ -196,6 +265,49 @@ export default function PlanPage() {
   }, []);
 
   useEffect(() => {
+    if (!draftReady) return;
+    try {
+      window.sessionStorage.setItem(PLAN_DRAFT_STORAGE_KEY, serializePlanDraft({
+        form: {
+          originCity,
+          returnCity,
+          originSelection,
+          returnSelection,
+          startDate,
+          endDate,
+          cities,
+          groupType,
+          friendsCount,
+          adults,
+          children,
+          elderly,
+          budgetKnown,
+          budgetYuan,
+          interests,
+          pace,
+          budgetMode,
+          special,
+          allowNearbyCityExpansion,
+          planId,
+        },
+        runtime: {
+          suggestion,
+          quote: isQuoteUsable(quote) ? quote : null,
+          jobId,
+          progress,
+        },
+      }));
+    } catch {
+      // 草稿保存失败不应阻断规划和生成。
+    }
+  }, [
+    draftReady, originCity, returnCity, originSelection, returnSelection, startDate, endDate, cities,
+    groupType, friendsCount, adults, children, elderly, budgetKnown, budgetYuan,
+    interests, pace, budgetMode, special, allowNearbyCityExpansion, planId,
+    suggestion, quote, jobId, progress,
+  ]);
+
+  useEffect(() => {
     if (!jobId) return;
     const timer = setInterval(async () => {
       const res = await fetch(`/api/generations/${jobId}`);
@@ -204,12 +316,17 @@ export default function PlanPage() {
       setProgress({ stageLabel: d.stageLabel, progress: d.progress });
       if (d.status === "succeeded" && d.itineraryId) {
         clearInterval(timer);
+        try { window.sessionStorage.removeItem(PLAN_DRAFT_STORAGE_KEY); } catch { /* 无可用 Storage */ }
+        setJobId(null);
+        setProgress(null);
+        setBusy(false);
         router.push(`/dashboard/trips/${d.itineraryId}`);
       }
       if (d.status === "failed") {
         clearInterval(timer);
         setJobId(null);
         setProgress(null);
+        setQuote(null);
         setBusy(false);
         setError(`${d.error?.message ?? "生成失败"}${d.error?.refunded ? "（Credits 已退回）" : ""}`);
       }
@@ -234,6 +351,8 @@ export default function PlanPage() {
   );
   const cleanDestinations = cities.filter((city) => city.cityName.trim());
   const cleanCities = cleanDestinations.map((city) => city.cityName.trim());
+  const cleanPlaceNames = cleanDestinations.map((city) =>
+    (city.areaName || city.cityName).trim());
   const expansionAvailable = cleanCities.length === 1 && totalDays >= 5;
   const tooManyCities = cleanCities.length > totalDays;
   const badDates = endDate < startDate;
@@ -250,10 +369,17 @@ export default function PlanPage() {
     : budgetKnown && budgetYuan <= 0 ? "预算需为正数，或选择「不确定」"
     : null;
 
+  const selectedPlaceName = (choice: DestinationChoice) =>
+    (choice.areaName || choice.cityName).trim();
+  const requestOriginCity = selectedPlaceName(originSelection);
+  const requestReturnCity = returnSelection.cityName.trim()
+    ? selectedPlaceName(returnSelection)
+    : requestOriginCity;
+
   function buildRequest() {
     return {
-      originCity: originCity.trim(),
-      returnCity: (returnCity.trim() || originCity).trim(),
+      originCity: requestOriginCity,
+      returnCity: requestReturnCity,
       startDate,
       endDate,
       cities: cleanDestinations.map((city, i) => ({
@@ -289,7 +415,8 @@ export default function PlanPage() {
     const remaining = [...cities];
     const reordered: DestinationChoice[] = [];
     for (const name of order) {
-      const index = remaining.findIndex((city) => city.cityName === name);
+      const index = remaining.findIndex((city) =>
+        city.cityName === name || (city.areaName || city.cityName) === name);
       if (index >= 0) reordered.push(remaining.splice(index, 1)[0]);
     }
     setCities([...reordered, ...remaining]);
@@ -312,7 +439,9 @@ export default function PlanPage() {
     setBusy(true); setError(null);
     try {
       setSuggestion(await call<Suggestion>("/api/routes/suggest", {
-        originCity, returnCity: returnCity || originCity, cities: cleanCities,
+        originCity: requestOriginCity,
+        returnCity: requestReturnCity,
+        cities: cleanPlaceNames,
       }));
     } catch (e) { setError((e as Error).message); }
     setBusy(false);
@@ -340,6 +469,10 @@ export default function PlanPage() {
       setJobId(d.jobId);
       setProgress({ stageLabel: "排队中", progress: 0 });
     } catch (e) { setError((e as Error).message); setBusy(false); }
+  }
+
+  if (!draftReady) {
+    return <p className="muted text-sm">正在恢复规划草稿…</p>;
   }
 
   if (authed === false) {
@@ -373,6 +506,7 @@ export default function PlanPage() {
           景点来源：{placeData === "amap" ? "高德实时 POI" : "内置离线数据集（未配置高德 Key）"}
           　·　跨城交通按门到门时间自动在火车与飞机之间选择
         </p>
+        <p className="muted mt-1 text-xs">当前规划会自动保存，切换到盲盒等页面后回来仍会保留。</p>
       </div>
 
       {/* 表单被画像动过就明说，并给一条回到访谈页的路 */}
@@ -403,12 +537,86 @@ export default function PlanPage() {
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <FieldLabel hint={HINTS.originCity}>出发城市</FieldLabel>
-            <CityCombobox value={originCity} onChange={setOriginCity} ariaLabel="出发城市" />
+            <CityCombobox
+              value={originCity}
+              ariaLabel="出发城市"
+              placeholder="先选地级行政区，再选县级行政区"
+              administrativeHierarchy
+              onChange={(next, selected) => {
+                setOriginSelection(selected
+                  ? { cityName: selected.name, cityCode: selected.code }
+                  : { cityName: next });
+                setSuggestion(null); setQuote(null);
+                if (selected) {
+                  setDistrictPicker({
+                    target: "origin", city: selected,
+                    value: selected.matchedArea ?? null,
+                  });
+                }
+              }}
+            />
+            {originCity && (
+              <button type="button" className="mt-1 text-xs text-[var(--accent)] hover:underline"
+                onClick={() => {
+                  const selected = (originSelection.cityCode
+                    ? getCityByCode(originSelection.cityCode) : undefined)
+                    ?? findAdministrativeLevelOne(originCity);
+                  if (!selected) return;
+                  setDistrictPicker({
+                    target: "origin", city: selected,
+                    value: originSelection.areaName && originSelection.areaCode
+                      ? { name: originSelection.areaName, code: originSelection.areaCode,
+                        officialCode: /^\d{6}$/u.test(originSelection.areaCode) }
+                      : null,
+                  });
+                }}>
+                {originSelection.areaName
+                  ? `已选：${originSelection.areaName}（修改）`
+                  : "区/县：全市（可选）"}
+              </button>
+            )}
           </div>
           <div>
             <FieldLabel hint={HINTS.returnCity}>返程城市</FieldLabel>
-            <CityCombobox value={returnCity} onChange={setReturnCity}
-              allowEmpty placeholder={`默认同出发地（${originCity || "—"}）`} ariaLabel="返程城市" />
+            <CityCombobox
+              value={returnCity}
+              onChange={(next, selected) => {
+                setReturnSelection(selected
+                  ? { cityName: selected.name, cityCode: selected.code }
+                  : { cityName: next });
+                setSuggestion(null); setQuote(null);
+                if (selected) {
+                  setDistrictPicker({
+                    target: "return", city: selected,
+                    value: selected.matchedArea ?? null,
+                  });
+                }
+              }}
+              allowEmpty
+              administrativeHierarchy
+              placeholder={`默认同出发地（${originSelection.areaName || originCity || "—"}）`}
+              ariaLabel="返程城市"
+            />
+            {returnCity && (
+              <button type="button" className="mt-1 text-xs text-[var(--accent)] hover:underline"
+                onClick={() => {
+                  const selected = (returnSelection.cityCode
+                    ? getCityByCode(returnSelection.cityCode) : undefined)
+                    ?? findAdministrativeLevelOne(returnCity);
+                  if (!selected) return;
+                  setDistrictPicker({
+                    target: "return", city: selected,
+                    value: returnSelection.areaName && returnSelection.areaCode
+                      ? { name: returnSelection.areaName, code: returnSelection.areaCode,
+                        officialCode: /^\d{6}$/u.test(returnSelection.areaCode) }
+                      : null,
+                  });
+                }}>
+                {returnSelection.areaName
+                  ? `已选：${returnSelection.areaName}（修改）`
+                  : "区/县：全市（可选）"}
+              </button>
+            )}
           </div>
           <div>
             <label className="label">出发日期</label>
@@ -426,7 +634,11 @@ export default function PlanPage() {
           <div className="mb-2 flex items-center justify-between">
             <FieldLabel hint={HINTS.cities}>目的地城市（共 {totalDays} 天）</FieldLabel>
             <button type="button" className="btn btn-ghost"
-              onClick={() => setCities([...cities, { cityName: "" }])}>+ 添加</button>
+              onClick={() => {
+                setCities([...cities, { cityName: "" }]);
+                setSuggestion(null);
+                setQuote(null);
+              }}>+ 添加</button>
           </div>
           <div className="space-y-2">
             {cities.map((city, i) => (
@@ -438,7 +650,6 @@ export default function PlanPage() {
                     ariaLabel={`第 ${i + 1} 个目的地`}
                     placeholder="先选地级行政区，再选县级行政区"
                     allowEmpty
-                    includeAreaMatches
                     administrativeHierarchy
                     onChange={(next, selected) => {
                       const nextChoice: DestinationChoice = selected
@@ -448,6 +659,7 @@ export default function PlanPage() {
                       setSuggestion(null); setQuote(null);
                       if (selected) {
                         setDistrictPicker({
+                          target: "destination",
                           index: i,
                           city: selected,
                           value: selected.matchedArea ?? null,
@@ -464,6 +676,7 @@ export default function PlanPage() {
                           ?? findCity(city.cityName);
                         if (!selected) return;
                         setDistrictPicker({
+                          target: "destination",
                           index: i,
                           city: selected,
                           value: city.areaName && city.areaCode
@@ -716,18 +929,24 @@ export default function PlanPage() {
 
       {districtPicker && (
         <DistrictPickerDialog
-          key={`${districtPicker.index}-${districtPicker.city.code}-${districtPicker.value?.code ?? "all"}`}
+          key={`${districtPicker.target}-${districtPicker.index ?? "endpoint"}-${districtPicker.city.code}-${districtPicker.value?.code ?? "all"}`}
           city={districtPicker.city}
           value={districtPicker.value}
           onCancel={() => setDistrictPicker(null)}
           onConfirm={(selectedArea) => {
-            setCities((current) => current.map((candidate, index) => index === districtPicker.index
-              ? {
-                cityName: districtPicker.city.name,
-                cityCode: districtPicker.city.code,
-                ...(selectedArea ? { areaName: selectedArea.name, areaCode: selectedArea.code } : {}),
-              }
-              : candidate));
+            const nextChoice: DestinationChoice = {
+              cityName: districtPicker.city.name,
+              cityCode: districtPicker.city.code,
+              ...(selectedArea ? { areaName: selectedArea.name, areaCode: selectedArea.code } : {}),
+            };
+            if (districtPicker.target === "origin") {
+              setOriginSelection(nextChoice);
+            } else if (districtPicker.target === "return") {
+              setReturnSelection(nextChoice);
+            } else {
+              setCities((current) => current.map((candidate, index) =>
+                index === districtPicker.index ? nextChoice : candidate));
+            }
             setDistrictPicker(null);
             setSuggestion(null);
             setQuote(null);

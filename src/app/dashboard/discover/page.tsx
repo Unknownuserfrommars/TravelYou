@@ -43,7 +43,18 @@ interface Item {
   valueScore: number;
   fitScore: number;
   finalScore: number;
-  cost: { detourKm: number; extraMinutes: number; extraYuan: number };
+  cost: {
+    detourKm: number | null;
+    extraMinutes: number;
+    extraYuan: number;
+    routeData?: {
+      distanceMeters: number | null;
+      durationMinutes: number | null;
+      source: "live" | "estimate" | "on_route" | "unavailable";
+      provider: string | null;
+      fetchedAt: string | null;
+    } | null;
+  };
   experienced: boolean;
   reasons: Reason[];
 }
@@ -56,6 +67,31 @@ function windowText(w: ExperienceWindow): string {
     case "ending": return `${w.endsAt} 之后就没有了`;
     default: return "随时";
   }
+}
+
+function detourText(item: Item): string {
+  const { detourKm, routeData } = item.cost;
+  if (routeData?.source === "on_route") return "在原路线上";
+  if (detourKm == null || routeData?.source === "unavailable") return "暂无路线数据";
+
+  const distance = Number.isInteger(detourKm) ? String(detourKm) : detourKm.toFixed(1);
+  const source = routeData?.source === "live" ? "高德路线" : "估算";
+  return `${distance} 公里（${source}）`;
+}
+
+function routeSourceText(item: Item): string | null {
+  const data = item.cost.routeData;
+  if (!data) return null;
+  if (data.source === "on_route") return "该体验锚点位于你输入的既有路线上";
+  if (data.source === "unavailable") return "未取得可用的路径数据，未用 0 公里代替";
+
+  const provider = data.source === "live" && data.provider === "amap"
+    ? "高德路径规划"
+    : data.provider ?? "本地距离模型";
+  const updated = data.fetchedAt
+    ? `，更新于 ${new Date(data.fetchedAt).toLocaleString("zh-CN", { hour12: false })}`
+    : "";
+  return `偏移数据：${provider}${data.source === "estimate" ? "（估算）" : ""}${updated}`;
 }
 
 export default function DiscoverPage() {
@@ -224,7 +260,7 @@ export default function DiscoverPage() {
 
               {/* ★ 代价与推荐同屏。没有这块，心动标注就是废的 */}
               <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
-                <span><span className="muted">路线偏移：</span>{item.cost.detourKm} 公里</span>
+                <span><span className="muted">路线偏移：</span>{detourText(item)}</span>
                 <span><span className="muted">增加时间：</span>{formatDuration(item.cost.extraMinutes)}</span>
                 <span><span className="muted">增加花费：</span>¥{item.cost.extraYuan}</span>
                 <span>
@@ -259,6 +295,9 @@ export default function DiscoverPage() {
                   来源 {item.trust.source}（可信度 {item.trust.confidence}，
                   {item.trust.sponsored ? "★ 赞助内容" : "非赞助"}）
                 </p>
+                {routeSourceText(item) && (
+                  <p className="muted mt-1">{routeSourceText(item)}</p>
+                )}
                 <ul className="mt-1">
                   {Object.entries(item.facts).map(([k, v]) => (
                     <li key={k} className="muted">{k}：{v}</li>

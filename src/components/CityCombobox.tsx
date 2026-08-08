@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  findAdministrativeCity, findCity, searchAdministrativeCities, searchCities, type CityOption,
+  findAdministrativeLevelOne, findCity, searchAdministrativeCities, searchCities, type CityOption,
 } from "@/lib/cities";
 
 /**
@@ -37,7 +37,8 @@ export function CityCombobox({
 
   const matches = useMemo<CityOption[]>(
     () => administrativeHierarchy
-      ? searchAdministrativeCities(open ? query : value, 15, includeAreaMatches)
+      // 一级菜单绝不搜索或展示县级命中；县级单位只能在选中地级市后进入二级菜单。
+      ? searchAdministrativeCities(open ? query : value, 15, false)
       : searchCities(open ? query : value, 15, includeAreaMatches),
     [query, value, open, includeAreaMatches, administrativeHierarchy],
   );
@@ -69,7 +70,7 @@ export function CityCombobox({
       return;
     }
     const exact = administrativeHierarchy
-      ? findAdministrativeCity(trimmed)
+      ? findAdministrativeLevelOne(trimmed)
       : findCity(trimmed);
     if (exact) commit(exact);
     else setQuery(value);

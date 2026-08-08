@@ -14,6 +14,21 @@ export interface AreaOption {
   officialCode: boolean;
 }
 
+/** 行政区名称只能说明建制类型，不能据此断言它属于主城区。 */
+export function countyAdminTypeLabel(candidate: AreaOption): string {
+  if (!candidate.officialCode) return "地方行政区";
+  const name = candidate.name;
+  if (/自治县$/u.test(name)) return "自治县";
+  if (/自治旗$/u.test(name)) return "自治旗";
+  if (/林区$/u.test(name)) return "林区";
+  if (/特区$/u.test(name)) return "特区";
+  if (/旗$/u.test(name)) return "旗";
+  if (/市$/u.test(name)) return "县级市";
+  if (/区$/u.test(name)) return "市辖区 ≠ 主城区";
+  if (/县$/u.test(name)) return "县";
+  return "县级行政区";
+}
+
 export type CityOptionLevel =
   | "municipality"
   | "prefecture"
@@ -200,24 +215,69 @@ export function findCity(value: string): CityOption | undefined {
     || city.aliases.some((alias) => alias.toLowerCase() === query));
 }
 
+/** 省直辖县级单位没有真实地级父节点，用一个明确标注的分组承载在二级菜单。 */
+function provinceDirectGroups(): CityOption[] {
+  const provinces = MAINLAND_ROWS.filter(
+    ([code]) => code.endsWith("0000") && !SPECIAL_PROVINCE_CODES.has(code),
+  );
+  const prefectureCodes = new Set(
+    MAINLAND_ROWS.filter(([code]) => !code.endsWith("0000") && code.endsWith("00"))
+      .map(([code]) => code),
+  );
+  const directByProvince = new Map<string, AreaOption[]>();
+  for (const [code, name] of MAINLAND_ROWS.filter(([candidate]) => !candidate.endsWith("00"))) {
+    if (MUNICIPALITY_CODES.has(`${code.slice(0, 2)}0000`)) continue;
+    if (prefectureCodes.has(`${code.slice(0, 4)}00`)) continue;
+    const values = directByProvince.get(code.slice(0, 2)) ?? [];
+    values.push(area(code, name));
+    directByProvince.set(code.slice(0, 2), values);
+  }
+
+  return provinces.flatMap(([provinceCode, provinceName]) => {
+    const areas = directByProvince.get(provinceCode.slice(0, 2));
+    if (!areas?.length) return [];
+    const provinceShort = provinceName.replace(/省$/u, "").replace(/自治区$/u, "");
+    const name = `${provinceShort}直辖`;
+    const officialName = `${provinceName}直辖县级行政区`;
+    return [{
+      code: `DIRECT-${provinceCode.slice(0, 2)}`,
+      name,
+      officialName,
+      provinceName,
+      region: `${provinceName} · 行政区划分组`,
+      level: "province_direct" as const,
+      officialCode: false,
+      aliases: aliasesFor(name, officialName),
+      areas,
+    }];
+  });
+}
+
 /**
- * 目的地选择器的第一级行政区。
- *
- * 县级市已经包含在所属地级行政区的 areas 中，不应同时出现在第一级菜单。
- * 省直辖县级行政区没有可用的地级父节点，只能作为行政区划特例保留在一级。
+ * 目的地选择器第一级只放地级行政区/直辖市/特别行政区。
+ * 所有县级单位只出现在所属地级行政区的二级菜单；省直辖县级单位进入专门分组。
  */
-export const ADMINISTRATIVE_CITY_OPTIONS = CITY_OPTIONS.filter(
-  (city) => city.level !== "county_city",
-);
+export const ADMINISTRATIVE_CITY_OPTIONS: CityOption[] = [
+  ...CITY_OPTIONS.filter((city) =>
+    city.level === "municipality" || city.level === "prefecture" || city.level === "special"),
+  ...provinceDirectGroups(),
+].sort((a, b) => a.code.localeCompare(b.code));
+
+/** 只按第一级正式名称/简称解析，不允许把县级单位偷偷提升成一级选择。 */
+export function findAdministrativeLevelOne(value: string): CityOption | undefined {
+  const query = value.trim().toLowerCase();
+  if (!query) return undefined;
+  return ADMINISTRATIVE_CITY_OPTIONS.find((city) =>
+    city.name.toLowerCase() === query
+    || city.officialName.toLowerCase() === query
+    || city.aliases.some((alias) => alias.toLowerCase() === query));
+}
 
 /** 按第一级行政区或其下属县级行政区精确解析输入。 */
 export function findAdministrativeCity(value: string): CityOption | undefined {
   const query = value.trim().toLowerCase();
   if (!query) return undefined;
-  const exact = ADMINISTRATIVE_CITY_OPTIONS.find((city) =>
-    city.name.toLowerCase() === query
-    || city.officialName.toLowerCase() === query
-    || city.aliases.some((alias) => alias.toLowerCase() === query));
+  const exact = findAdministrativeLevelOne(value);
   if (exact) return exact;
 
   for (const city of ADMINISTRATIVE_CITY_OPTIONS) {
@@ -278,9 +338,9 @@ export function searchCities(query: string, limit = 12, includeAreaMatches = tru
 export function searchAdministrativeCities(
   query: string,
   limit = 12,
-  includeAreaMatches = true,
+  _includeAreaMatches = false,
 ): CityOption[] {
-  return searchCityOptions(ADMINISTRATIVE_CITY_OPTIONS, query, limit, includeAreaMatches);
+  return searchCityOptions(ADMINISTRATIVE_CITY_OPTIONS, query, limit, false);
 }
 
 export function geocodeScope(cityCode: string | undefined, areaName: string): string {

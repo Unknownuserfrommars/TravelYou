@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AUTH_DISABLED } from "@/lib/auth/config";
+import { PLAN_DRAFT_STORAGE_KEY } from "@/lib/dashboard-session";
 
 interface Me {
   user: { id: string; email: string | null; displayName: string; anonymous: boolean; role: string } | null;
@@ -25,6 +26,7 @@ export function Nav() {
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
+    try { window.sessionStorage.removeItem(PLAN_DRAFT_STORAGE_KEY); } catch { /* Storage 可能被浏览器禁用 */ }
     setMe({ user: null });
     router.push("/signin");
     router.refresh();

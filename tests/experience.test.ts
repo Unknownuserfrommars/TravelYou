@@ -5,6 +5,7 @@ import { computeValue, finalize, type ExperienceDraft } from "@/lib/experience/v
 import { rankForUser, scoreFit } from "@/lib/experience/fit";
 import { emptyDNA, type TravelerDNA } from "@/lib/profile/dna";
 import { SOURCES } from "@/lib/experience/sources";
+import { resolveRouteDeviations } from "@/lib/experience/route-deviation";
 
 /**
  * Experience Ranker 的不变式。
@@ -18,6 +19,7 @@ import { SOURCES } from "@/lib/experience/sources";
 const NOW = "2026-08-08T00:00:00.000Z";
 const BEIJING = { lng: 116.4, lat: 39.9 };
 const SHANGHAI = { lng: 121.47, lat: 31.23 };
+const KUNSHAN = { lng: 120.98, lat: 31.38 };
 
 function draft(over: Partial<ExperienceDraft> = {}): ExperienceDraft {
   return {
@@ -160,6 +162,110 @@ test("表达过别的领域偏好后，未提及的领域才变成弱负信号",
   const blank = scoreFit(exp, emptyDNA(NOW), { routeAnchors: [] });
   const hasOthers = scoreFit(exp, dnaWith({ domains: { food: 0.8 } }), { routeAnchors: [] });
   assert.ok(hasOthers.breakdown.interestMatch < blank.breakdown.interestMatch);
+});
+
+// ── 路线偏移：真实路径，而不是共享锚点造成的假 0 ──
+
+test("★ 多锚点体验与原路线共享起点时，偏移取新增终点的真实路径", async () => {
+  const experience = finalize(draft({
+    id: "rail:shanghai-kunshan",
+    anchors: [SHANGHAI, KUNSHAN],
+  }));
+  let calls = 0;
+  const provider = {
+    async getCityRoute() {
+      calls++;
+      return {
+        distanceMeters: 58_400,
+        durationMinutes: 55,
+        sourceType: "live" as const,
+        provider: "amap",
+        fetchedAt: NOW,
+      };
+    },
+  };
+
+  const routeAnchors = [{ name: "上海", location: SHANGHAI }];
+  const deviations = await resolveRouteDeviations([experience], routeAnchors, provider);
+  const deviation = deviations.get(experience.id);
+
+  assert.equal(calls, 1, "共享的上海锚点不该触发查询，但昆山必须查询");
+  assert.equal(deviation?.distanceMeters, 58_400);
+  assert.equal(deviation?.source, "live");
+
+  const fit = scoreFit(experience, emptyDNA(NOW), { routeAnchors, routeDeviations: deviations });
+  assert.equal(fit.breakdown.detourMeters, 58_400, "排序和卡片必须使用路径距离，而非最短直线距离");
+});
+
+test("同一支线的多个体验只请求一次路径，避免浪费地图 API 配额", async () => {
+  const experiences = ["G123", "G456"].map((train) => finalize(draft({
+    id: `rail:${train}`,
+    anchors: [SHANGHAI, KUNSHAN],
+  })));
+  let calls = 0;
+  const provider = {
+    async getCityRoute() {
+      calls++;
+      return {
+        distanceMeters: 58_400,
+        durationMinutes: 55,
+        sourceType: "live" as const,
+        provider: "amap",
+        fetchedAt: NOW,
+      };
+    },
+  };
+
+  const deviations = await resolveRouteDeviations(
+    experiences,
+    [{ name: "上海", location: SHANGHAI }],
+    provider,
+  );
+
+  assert.equal(calls, 1);
+  assert.equal(deviations.get("rail:G123")?.distanceMeters, 58_400);
+  assert.equal(deviations.get("rail:G456")?.distanceMeters, 58_400);
+});
+
+test("确实位于原路线的体验明确标记为在原路线上，不请求路径 API", async () => {
+  const experience = finalize(draft({ anchors: [SHANGHAI] }));
+  let calls = 0;
+  const provider = {
+    async getCityRoute() {
+      calls++;
+      throw new Error("不应调用");
+    },
+  };
+
+  const deviations = await resolveRouteDeviations(
+    [experience],
+    [{ name: "上海", location: SHANGHAI }],
+    provider,
+  );
+
+  assert.equal(calls, 0);
+  assert.equal(deviations.get(experience.id)?.source, "on_route");
+  assert.equal(deviations.get(experience.id)?.distanceMeters, 0);
+});
+
+test("路径服务失败时使用有标识的非零估算，不把缺失数据伪装成 0", async () => {
+  const experience = finalize(draft({ anchors: [SHANGHAI, KUNSHAN] }));
+  const provider = {
+    async getCityRoute() {
+      throw new Error("地图服务暂时不可用");
+    },
+  };
+
+  const deviations = await resolveRouteDeviations(
+    [experience],
+    [{ name: "上海", location: SHANGHAI }],
+    provider,
+  );
+  const deviation = deviations.get(experience.id);
+
+  assert.equal(deviation?.source, "estimate");
+  assert.equal(deviation?.provider, "haversine-fallback");
+  assert.ok((deviation?.distanceMeters ?? 0) > 0);
 });
 
 // ── 新鲜度 ──

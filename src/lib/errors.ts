@@ -27,6 +27,12 @@ export const ERRORS = {
   "E-JOB-002": { status: 409, message: "重复提交，请勿重复点击", refund: false },
   "E-JOB-404": { status: 404, message: "任务不存在", refund: false },
 
+  "E-MYSTERY-001": { status: 409, message: "你已有一趟未结束的盲盒行程，请先完成当前行程", refund: false },
+  "E-MYSTERY-002": { status: 409, message: "交通方案已经确认，不能再刷新或更换", refund: false },
+  "E-MYSTERY-003": { status: 409, message: "3 次刷新机会已经用完", refund: false },
+  "E-MYSTERY-004": { status: 409, message: "请先确认交通方案，再开启行程盲盒", refund: false },
+  "E-MYSTERY-005": { status: 409, message: "暂时没有其它符合行程时间的可用班次", refund: false },
+
   "E-PLACE-001": { status: 422, message: "无法识别该城市，请检查后重试", refund: false },
   "E-PLACE-002": { status: 422, message: "该城市可用景点不足，请更换城市或调整兴趣", refund: true },
   "E-PLACE-003": { status: 422, message: "城市之间无法规划合理路线，请调整城市组合", refund: true },

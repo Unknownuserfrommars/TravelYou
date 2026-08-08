@@ -267,6 +267,42 @@ create table if not exists mystery_trips (
 );
 create index if not exists mystery_trips_user_idx on mystery_trips (user_id, created_at desc);
 
+-- 交通盲盒单独存候选池、当前抽取和最终确认快照。
+-- confirmed_draw_json 一旦写入就不再改变，确保「确认即锁定」不是前端约定。
+create table if not exists mystery_transport_state (
+  trip_id               text primary key references mystery_trips(id) on delete cascade,
+  pool_json              text not null,
+  current_draw_json      text not null,
+  refreshes_used         integer not null default 0 check (refreshes_used between 0 and 3),
+  confirmed_at           text,
+  confirmed_draw_json    text,
+  updated_at             text not null,
+  check ((confirmed_at is null and confirmed_draw_json is null)
+      or (confirmed_at is not null and confirmed_draw_json is not null))
+);
+
+-- 独立的交通盲盒测试流程：目的地随票一起抽取，确认后才进入 active 锁定期。
+create table if not exists mystery_transport_trials (
+  id                 text primary key,
+  user_id            text not null references users(id) on delete cascade,
+  origin_city        text not null,
+  return_city        text not null,
+  depart_date        text not null,
+  return_date        text not null,
+  budget_cents       integer not null check (budget_cents > 0),
+  pool_json          text not null,
+  current_draw_json  text not null,
+  refreshes_used     integer not null default 0 check (refreshes_used between 0 and 3),
+  confirmed_at       text,
+  status             text not null check (status in ('draft','active','completed','abandoned')),
+  created_at         text not null,
+  updated_at         text not null
+);
+create index if not exists mystery_transport_trials_user_idx
+  on mystery_transport_trials (user_id, created_at desc);
+create unique index if not exists mystery_transport_trials_one_active
+  on mystery_transport_trials (user_id) where status = 'active';
+
 -- ★ primary_ref / fallback_ref 只是指向 trip_plan 里某一项的**指针**，
 --   不复制内容 —— 复制就会和行程漂移，用户会看到两份不一致的事实。
 create table if not exists mystery_boxes (
