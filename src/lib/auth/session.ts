@@ -6,6 +6,8 @@ import {
   ANONYMOUS_CREDIT_FLOOR, AUTH_DISABLED, isAnonymousEmail, newAnonymousEmail,
 } from "./config";
 import { ensureAnonymousAllowance } from "./anonymous";
+import { getSupabaseUser } from "./supabase";
+import { linkSupabaseUser } from "./link";
 
 export const SESSION_COOKIE = "m48_session";
 const SESSION_DAYS = 30;
@@ -106,6 +108,27 @@ export function destroySession(token: string): void {
 export async function getCurrentUser(): Promise<User | null> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
+
+  /**
+   * ★ Supabase 身份优先。
+   *   没配 Supabase 时 getSupabaseUser() 直接返回 null，
+   *   下面的免登录/OTP 逻辑一行不变 —— 这个功能是**叠加**上去的，不是替换。
+   */
+  const identity = await getSupabaseUser();
+  if (identity) {
+    // 当前如果是匿名会话，把它就地升级，保住已攒的画像与行程
+    const anonId = token
+      ? get<{ user_id: string }>(
+        "select user_id from sessions where id = ? and expires_at >= ?", token, nowIso(),
+      )?.user_id
+      : undefined;
+    const user = linkSupabaseUser(identity, anonId);
+    // 本地会话跟着换成这个用户，后续请求不必每次都问 Supabase
+    if (!token || anonId !== user.id) {
+      store.set(SESSION_COOKIE, createSession(user.id), sessionCookieOptions);
+    }
+    return user;
+  }
 
   if (token) {
     const row = get<User & { expires_at: string }>(

@@ -13,10 +13,46 @@ const g = globalThis as unknown as { __m48db?: DatabaseSync };
 function open(): DatabaseSync {
   const db = new DatabaseSync(DB_PATH);
   db.exec(SCHEMA_SQL);
+  addMissingColumns(db);
   migrateMysteryTrips(db);
   seedCatalog(db);
   startSweeperOnce();
   return db;
+}
+
+/**
+ * 给已存在的表补新增的列。
+ *
+ * ★ `create table if not exists` **加不了列** —— 表已经在了它就整段跳过。
+ *   这个坑真实踩过：给 mystery_boxes 加 tier 之后线上直接
+ *   「table mystery_boxes has no column named tier」500，
+ *   当时只能靠删表重建应付。有了这一段就不用再删数据了。
+ *
+ * ★ 只做「加列」这一种迁移。改类型、删列、加约束都不在这里 ——
+ *   那些需要 SQLite 的重建表流程，不该藏在一个静默的启动钩子里。
+ */
+const ADDED_COLUMNS: { table: string; column: string; definition: string }[] = [
+  // Supabase 只做认证，本地 users 用这一列跟它对上（见 auth/supabase.ts）
+  { table: "users", column: "supabase_user_id", definition: "text" },
+];
+
+function addMissingColumns(db: DatabaseSync): void {
+  for (const { table, column, definition } of ADDED_COLUMNS) {
+    let existing: { name: string }[];
+    try {
+      existing = db.prepare(`pragma table_info(${table})`).all() as { name: string }[];
+    } catch {
+      continue; // 表还不存在（schema 里被删了）就跳过
+    }
+    if (!existing.length || existing.some((c) => c.name === column)) continue;
+    db.exec(`alter table ${table} add column ${column} ${definition}`);
+    console.log(`[m48] 已为 ${table} 补上列 ${column}`);
+  }
+  // 一个 Supabase 账号只能对应一个本地用户
+  db.exec(
+    `create unique index if not exists users_supabase_idx
+       on users (supabase_user_id) where supabase_user_id is not null`,
+  );
 }
 
 /**

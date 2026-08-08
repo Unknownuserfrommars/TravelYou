@@ -304,15 +304,21 @@ body {
   border-radius: 999px;
 }
 
+/*
+ * ★ 首屏必须装得下大图。
+ *   之前 .landing-visual 是 grid-column: 1 / -1 + min-height: 34rem，
+ *   被挤到第二行，实测 y=812（视口 720）—— 落地第一眼只有一堵字，
+ *   最抓眼的图完全看不到。现在图进右列、与文案同行。
+ */
 .landing-hero {
   width: min(100% - 2rem, 94rem);
   min-height: calc(100vh - 5.75rem);
   margin-inline: auto;
-  padding: clamp(4rem, 9vw, 8rem) 0 clamp(2rem, 5vw, 5rem);
+  padding: clamp(2rem, 5vw, 4rem) 0 clamp(1.5rem, 3vw, 3rem);
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(14rem, 0.75fr);
-  align-items: end;
-  gap: clamp(2.25rem, 5vw, 6rem);
+  grid-template-columns: minmax(0, 1.05fr) minmax(18rem, 0.95fr);
+  align-items: center;
+  gap: clamp(2rem, 4vw, 4.5rem);
 }
 
 .landing-kicker {
@@ -388,35 +394,49 @@ body {
   font-size: 1.6rem;
 }
 
+/*
+ * 三个数据横排在文案下面，而不是浮在右侧窄列里。
+ * 原来它在 288px 的右列底对齐，和左边 731px 的文案完全脱节。
+ */
 .landing-proof {
   width: 100%;
-  max-width: 18rem;
-  margin-left: auto;
+  margin-top: clamp(2rem, 4vw, 3rem);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
   border-top: 1px solid var(--landing-line);
   color: rgb(16 45 42 / 0.68);
 }
 
 .landing-proof div {
-  padding: 1rem 0;
+  padding: 0.9rem 1rem 0.9rem 0;
   display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  border-bottom: 1px solid var(--landing-line);
-  font-size: 0.82rem;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.8rem;
+}
+
+.landing-proof div + div {
+  padding-left: 1rem;
+  border-left: 1px solid var(--landing-line);
 }
 
 .landing-proof strong {
   color: var(--landing-ink);
 }
 
+/*
+ * ★ 图跟文案同一行、同一屏。高度跟着视口走，不再用 min-height 把首屏撑爆。
+ */
 .landing-visual {
   position: relative;
-  grid-column: 1 / -1;
+  grid-column: 2;
+  grid-row: 1;
   width: 100%;
-  height: min(61vw, 50rem);
-  min-height: 34rem;
+  height: min(calc(100vh - 14rem), 38rem);
+  min-height: 20rem;
   margin: 0;
-  align-self: end;
+  align-self: center;
 }
 
 .landing-visual::before {
@@ -817,3 +837,127 @@ body {
     color: #000;
   }
 }
+
+/* 登录 / 注册表单 —— 沿用落地页的 ink + coral 语言 */
+.auth-form-card {
+  width: min(100%, 30rem);
+}
+
+.auth-form {
+  margin-top: 2rem;
+  display: grid;
+  gap: 1.1rem;
+  text-align: left;
+}
+
+.auth-form label {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.auth-form label span {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+
+.auth-form input {
+  width: 100%;
+  padding: 0.85rem 1rem;
+  border: 1px solid rgb(243 240 231 / 0.25);
+  border-radius: 0.75rem;
+  background: rgb(243 240 231 / 0.06);
+  color: var(--landing-cream);
+  font-size: 1rem;
+}
+
+.auth-form input::placeholder { color: rgb(243 240 231 / 0.4); }
+
+.auth-form input:focus-visible {
+  outline: 2px solid var(--landing-coral);
+  outline-offset: 2px;
+  background: rgb(243 240 231 / 0.1);
+}
+
+.auth-form input:disabled { opacity: 0.55; }
+
+.auth-submit {
+  width: 100%;
+  margin-top: 0.4rem;
+  justify-content: space-between;
+}
+
+.auth-submit:disabled { opacity: 0.6; cursor: progress; }
+
+.auth-error,
+.auth-notice {
+  margin: 0;
+  padding: 0.7rem 0.9rem;
+  border-radius: 0.65rem;
+  font-size: 0.9rem;
+}
+
+/* 出错要显眼，但别用刺眼的纯红破坏配色 */
+.auth-error {
+  border: 1px solid rgb(255 94 69 / 0.5);
+  background: rgb(255 94 69 / 0.12);
+  color: #ffd9d1;
+}
+
+.auth-notice {
+  border: 1px solid rgb(243 240 231 / 0.3);
+  background: rgb(243 240 231 / 0.08);
+}
+
+.auth-note {
+  margin: 0.4rem 0 0;
+  font-size: 0.86rem;
+  opacity: 0.78;
+}
+
+.auth-note .auth-text-link { margin-left: 0.35rem; }
+.auth-divider { margin: 0 0.55rem; opacity: 0.45; }
+
+/*
+ * ★ 登录页的主角是表单，不是文案。
+ *   直接照搬落地页的展示级标题会把卡片撑到 1015px（视口 720），
+ *   密码框和提交按钮全被推到折叠线以下 —— 登录要先滚动才能填，是硬伤。
+ *   所以只在带表单的这一版收紧字号与留白。
+ */
+.auth-form-card {
+  width: min(100%, 26.5rem);
+  padding: clamp(1.75rem, 4vw, 2.5rem);
+  text-align: left;
+}
+
+.auth-form-card .auth-placeholder-mark {
+  width: 2.25rem;
+  height: 2.25rem;
+  font-size: 0.8rem;
+  margin-inline: 0;
+}
+
+.auth-form-card .landing-kicker {
+  margin: 1rem 0 0;
+  font-size: 0.68rem;
+}
+
+.auth-form-card h1 {
+  margin: 0.5rem 0 0.6rem;
+  font-size: clamp(1.9rem, 4.2vw, 2.4rem);
+  line-height: 1.08;
+  letter-spacing: -0.045em;
+}
+
+.auth-form-card > p {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  opacity: 0.78;
+}
+
+.auth-form-card .auth-form { margin-top: 1.4rem; }
+.auth-form-card .auth-submit { min-height: 3.6rem; }
+.auth-form-card .landing-try-arrow { width: 2.6rem; height: 2.6rem; font-size: 1.1rem; }

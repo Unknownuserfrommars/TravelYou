@@ -45,16 +45,17 @@ export default function LandingPage() {
             </p>
             <div className="landing-actions">
               <Link href="/signin?next=/dashboard" className="landing-try">
-                <span>Try now</span><span className="landing-try-arrow" aria-hidden="true">↗</span>
+                <span>开始规划</span><span className="landing-try-arrow" aria-hidden="true">↗</span>
               </Link>
-              <p>本地体验版无需注册<br />账户系统将在域名接入后开放</p>
+              <p>先聊两句，再决定去哪<br />不用先填表</p>
             </div>
-          </div>
 
-          <div className="landing-proof" aria-label="产品亮点">
-            <div><strong>对话</strong><span>自动填表</span></div>
-            <div><strong>分钟级</strong><span>门到门比较</span></div>
-            <div><strong>透明</strong><span>预算与来源</span></div>
+            {/* 三个数据跟着文案走，不再浮在右侧窄列里 */}
+            <div className="landing-proof" aria-label="产品亮点">
+              <div><strong>先懂你</strong><span>对话生成旅行画像</span></div>
+              <div><strong>再发现</strong><span>你没想到但会心动的</span></div>
+              <div><strong>最后排路线</strong><span>门到门比较，代价透明</span></div>
+            </div>
           </div>
 
           <figure className="landing-visual">
