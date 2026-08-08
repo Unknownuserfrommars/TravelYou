@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  combineRailTransferTrains,
   parse12306TicketRows,
   parseStationDirectory,
   resolveStationCode,
+  resolveCityStations,
   searchDirectTrains,
   selectFare,
   toPricedOption,
+  type DirectTrain,
 } from "@/lib/providers/train/12306";
 
 const STATIONS = "var station_names ='"
@@ -28,11 +31,34 @@ function ticketRow(): string {
   return values.join("|");
 }
 
+function verifiedTrain(
+  trainNumber: string,
+  fromStation: string,
+  toStation: string,
+  departTime: string,
+  arriveTime: string,
+  durationMinutes: number,
+): DirectTrain {
+  return {
+    trainNumber,
+    fromStation,
+    toStation,
+    departTime,
+    arriveTime,
+    durationMinutes,
+    fares: [{ seatName: "二等座", priceCents: 20000, availability: "有", bookable: true }],
+    fetchedAt: "2026-08-08T00:00:00.000Z",
+  };
+}
+
 test("12306 station directory resolves city and exact station names", () => {
   const directory = parseStationDirectory(STATIONS);
   assert.equal(resolveStationCode(directory, "北京"), "BJP");
   assert.equal(resolveStationCode(directory, "上海市"), "SHH");
   assert.equal(resolveStationCode(directory, "上海虹桥站"), "AOH");
+  assert.deepEqual(resolveCityStations(directory, "上海").map((station) => station.name), [
+    "上海", "上海虹桥",
+  ]);
 });
 
 test("12306 ticket rows expose exact train, schedule, fare, and availability", () => {
@@ -105,4 +131,34 @@ test("超出预售期返回 HTML 时按「查不到车次」处理，而不是�
     date: "2027-01-01", fromCity: "北京", toCity: "上海", limit: 3,
   }, htmlFetch);
   assert.deepEqual(trains, [], "应安静地返回空数组，交由上层退回估算");
+});
+
+test("rail transfer only combines verified same-day trains with a safe connection", () => {
+  const first = verifiedTrain("G101", "苏州", "南京南", "08:00", "10:00", 120);
+  const second = verifiedTrain("G202", "南京南", "合肥南", "10:30", "12:30", 120);
+  const [itinerary] = combineRailTransferTrains([first], [second], "南京");
+
+  assert.equal(itinerary.connectionMinutes, 30);
+  assert.equal(itinerary.totalMinutes, 270);
+  assert.equal(itinerary.transferType, "same-station");
+  assert.equal(itinerary.first.trainNumber, "G101");
+  assert.equal(itinerary.second.trainNumber, "G202");
+});
+
+test("rail transfer accepts cross-station at 2h and rejects shorter, excessive, and unverified-overnight combinations", () => {
+  const first = verifiedTrain("G101", "苏州", "南京南", "08:00", "10:00", 120);
+  const tooTight = verifiedTrain("G202", "南京南", "合肥南", "10:29", "12:29", 120);
+  const tooLong = verifiedTrain("G203", "南京南", "合肥南", "17:00", "19:00", 120);
+  const crossStation = verifiedTrain("G204", "南京", "合肥南", "11:00", "13:00", 120);
+  const safeCrossStation = verifiedTrain("G206", "南京", "合肥南", "12:00", "14:00", 120);
+  const overnightFirst = verifiedTrain("K1", "苏州", "南京南", "22:00", "01:00", 180);
+  const nextMorning = verifiedTrain("G205", "南京南", "合肥南", "08:00", "10:00", 120);
+
+  assert.deepEqual(combineRailTransferTrains([first], [tooTight], "南京"), []);
+  assert.deepEqual(combineRailTransferTrains([first], [tooLong], "南京"), []);
+  assert.deepEqual(combineRailTransferTrains([first], [crossStation], "南京"), []);
+  assert.deepEqual(combineRailTransferTrains([overnightFirst], [nextMorning], "南京"), []);
+  const [cross] = combineRailTransferTrains([first], [safeCrossStation], "南京");
+  assert.equal(cross.transferType, "cross-station");
+  assert.equal(cross.connectionMinutes, 120);
 });

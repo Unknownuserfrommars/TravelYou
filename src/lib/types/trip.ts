@@ -106,6 +106,9 @@ export const zTripSummary = z.object({
 export const zCitySegment = z.object({
   index: z.number().int().min(0),
   cityName: z.string(),
+  /** 用户可选的县级行政区范围；旧行程没有这些字段。 */
+  areaName: z.string().optional(),
+  areaCode: z.string().optional(),
   adcode: z.string(),
   location: zGeoPoint,
   cityTier: zCityTier,
@@ -315,6 +318,17 @@ export const zSkeletonDraft = z.object({
 
 // ── TripRequest（规格书 §13.1）──────────────────────────────────────────────
 
+const zRequestedCity = z.object({
+  name: z.string().min(1).max(30),
+  order: z.number().int().min(0),
+  cityCode: z.string().min(2).max(24).optional(),
+  areaName: z.string().min(1).max(30).optional(),
+  areaCode: z.string().min(2).max(24).optional(),
+}).refine((city) => Boolean(city.areaName) === Boolean(city.areaCode), {
+  message: "区县名称与代码必须同时提供",
+  path: ["areaName"],
+});
+
 export const zTripRequest = z
   .object({
     originCity: z.string().min(1).max(30),
@@ -322,7 +336,7 @@ export const zTripRequest = z
     startDate: zDate,
     endDate: zDate,
     cities: z
-      .array(z.object({ name: z.string().min(1).max(30), order: z.number().int().min(0) }))
+      .array(zRequestedCity)
       .min(1)
       .max(30),
     travelers: zTravelers,

@@ -110,6 +110,26 @@ test("空查询返回默认候选，不返回空列表", () => {
   assert.ok(searchCities("").length > 0);
 });
 
-test("查不到时返回空数组，由调用方保留自由输入", () => {
+test("查不到时返回空数组，由选择框拒绝未知自由文本", () => {
   assert.equal(searchCities("zzzzzz").length, 0);
+});
+
+test("目的地可携带官方城市与区县代码", () => {
+  const parsed = zTripRequest.safeParse(req({
+    cities: [{
+      name: "北京", order: 0, cityCode: "110000",
+      areaName: "东城区", areaCode: "110101",
+    }],
+  }));
+  assert.ok(parsed.success);
+  assert.equal(parsed.data?.cities[0].areaName, "东城区");
+});
+
+test("区县名称与代码不能只给一个", () => {
+  assert.equal(zTripRequest.safeParse(req({
+    cities: [{ name: "北京", order: 0, areaName: "东城区" }],
+  })).success, false);
+  assert.equal(zTripRequest.safeParse(req({
+    cities: [{ name: "北京", order: 0, areaCode: "110101" }],
+  })).success, false);
 });

@@ -1,4 +1,5 @@
 import type { BudgetModeT, PricedOption } from "@/lib/types/trip";
+import { clockMinutes, MINUTES_PER_DAY } from "@/lib/time";
 
 /**
  * Native adapter for the same public 12306 contracts used by Joooook/12306-mcp.
@@ -11,7 +12,7 @@ const WEB_URL = "https://www.12306.cn/index/";
 const TICKET_INIT_URL = `${API_BASE}/otn/leftTicket/init`;
 const REQUEST_TIMEOUT_MS = 10_000;
 
-interface Station {
+export interface Station {
   name: string;
   code: string;
   city: string;
@@ -21,6 +22,7 @@ export interface StationDirectory {
   byCode: Map<string, Station>;
   byName: Map<string, Station>;
   byCity: Map<string, Station>;
+  byCityStations: Map<string, Station[]>;
 }
 
 export interface TrainFare {
@@ -46,6 +48,29 @@ export interface DirectTrainQuery {
   fromCity: string;
   toCity: string;
   limit?: number;
+}
+
+export interface RailTransferItinerary {
+  hubCity: string;
+  first: DirectTrain;
+  second: DirectTrain;
+  connectionMinutes: number;
+  transferType: "same-station" | "cross-station";
+  totalMinutes: number;
+  fetchedAt: string;
+}
+
+export interface RailTransferQuery extends DirectTrainQuery {
+  /**
+   * 这些城市只是待核验的候选枢纽；只有两段都被 12306 返回且有可售席位，
+   * 才会出现在结果中。
+   */
+  hubs: string[];
+  perLegLimit?: number;
+  hubStationLimit?: number;
+  minSameStationConnectionMinutes?: number;
+  minCrossStationConnectionMinutes?: number;
+  maxConnectionMinutes?: number;
 }
 
 type FetchLike = typeof fetch;
@@ -92,14 +117,18 @@ export function parseStationDirectory(script: string): StationDirectory {
   const byCode = new Map<string, Station>();
   const byName = new Map<string, Station>();
   const byCity = new Map<string, Station>();
+  const byCityStations = new Map<string, Station[]>();
   for (const station of stations) {
     byCode.set(station.code, station);
     byName.set(normalizePlace(station.name), station);
     const cityKey = normalizePlace(station.city);
+    const cityStations = byCityStations.get(cityKey) ?? [];
+    cityStations.push(station);
+    byCityStations.set(cityKey, cityStations);
     const current = byCity.get(cityKey);
     if (!current || normalizePlace(station.name) === cityKey) byCity.set(cityKey, station);
   }
-  return { byCode, byName, byCity };
+  return { byCode, byName, byCity, byCityStations };
 }
 
 export function resolveStationCode(directory: StationDirectory, place: string): string | null {
@@ -296,6 +325,147 @@ export async function searchDirectTrains(
   return tickets
     .filter((ticket) => ticket.durationMinutes > 0 && ticket.fares.some((fare) => fare.bookable))
     .sort((a, b) => a.durationMinutes - b.durationMinutes || a.departTime.localeCompare(b.departTime))
+    .slice(0, query.limit ?? 3);
+}
+
+/** 12306 站点目录中属于同一城市的客运站，主站与常见方位站优先。 */
+export function resolveCityStations(
+  directory: StationDirectory,
+  place: string,
+  limit = 4,
+): Station[] {
+  const key = normalizePlace(place);
+  const directionOrder = ["", "南", "东", "西", "北"];
+  const stations = directory.byCityStations.get(key) ?? [];
+  return [...stations]
+    .sort((a, b) => {
+      const suffixA = normalizePlace(a.name).slice(key.length);
+      const suffixB = normalizePlace(b.name).slice(key.length);
+      const rankA = directionOrder.indexOf(suffixA);
+      const rankB = directionOrder.indexOf(suffixB);
+      return (rankA < 0 ? 99 : rankA) - (rankB < 0 ? 99 : rankB)
+        || a.name.length - b.name.length
+        || a.name.localeCompare(b.name, "zh-CN");
+    })
+    .slice(0, limit);
+}
+
+/**
+ * 把两批已由 12306 核验的直达车次拼成同日站内或同城跨站中转。
+ *
+ * 跨站时至少预留 2 小时，并明确标为“自行换站”；这个时间阈值不是对具体市内
+ * 接驳路线的实时核验，因此不会把它描述成已验证的地面交通。
+ */
+export function combineRailTransferTrains(
+  firstLegs: DirectTrain[],
+  secondLegs: DirectTrain[],
+  hubCity: string,
+  options: {
+    limit?: number;
+    minSameStationConnectionMinutes?: number;
+    minCrossStationConnectionMinutes?: number;
+    maxConnectionMinutes?: number;
+  } = {},
+): RailTransferItinerary[] {
+  const limit = options.limit ?? 3;
+  const minSameStation = options.minSameStationConnectionMinutes ?? 30;
+  const minCrossStation = options.minCrossStationConnectionMinutes ?? 2 * 60;
+  const maxConnection = options.maxConnectionMinutes ?? 6 * 60;
+  const itineraries: RailTransferItinerary[] = [];
+
+  for (const first of firstLegs) {
+    const firstDepart = clockMinutes(first.departTime);
+    const firstArrive = firstDepart + first.durationMinutes;
+    // 本轮只组合当天换乘；跨日方案需要按第二天再次查询 12306，不能靠猜。
+    if (firstArrive >= MINUTES_PER_DAY) continue;
+
+    for (const second of secondLegs) {
+      const transferType = normalizePlace(first.toStation) === normalizePlace(second.fromStation)
+        ? "same-station" as const
+        : "cross-station" as const;
+      const secondDepart = clockMinutes(second.departTime);
+      const connectionMinutes = secondDepart - firstArrive;
+      const minimum = transferType === "same-station" ? minSameStation : minCrossStation;
+      if (connectionMinutes < minimum || connectionMinutes > maxConnection) continue;
+
+      const totalMinutes = secondDepart + second.durationMinutes - firstDepart;
+      if (totalMinutes <= 0 || secondDepart + second.durationMinutes >= MINUTES_PER_DAY) continue;
+      itineraries.push({
+        hubCity,
+        first,
+        second,
+        connectionMinutes,
+        transferType,
+        totalMinutes,
+        fetchedAt: first.fetchedAt > second.fetchedAt ? first.fetchedAt : second.fetchedAt,
+      });
+    }
+  }
+
+  return itineraries
+    .sort((a, b) => a.totalMinutes - b.totalMinutes
+      || a.connectionMinutes - b.connectionMinutes
+      || a.first.departTime.localeCompare(b.first.departTime))
+    .slice(0, limit);
+}
+
+/**
+ * 无直达时，逐个验证有限数量的候选枢纽。候选来自路线常识并不构成事实依据；
+ * 最终结果的两个车次、时刻、车站、票价和余票全部来自本次 12306 查询。
+ */
+export async function searchTransferTrains(
+  query: RailTransferQuery,
+  fetchImpl: FetchLike = globalThis.fetch,
+): Promise<RailTransferItinerary[]> {
+  const perLegLimit = query.perLegLimit ?? 60;
+  const results: RailTransferItinerary[] = [];
+  const directory = await getStationDirectory(fetchImpl);
+
+  for (const hubCity of [...new Set(query.hubs.map((hub) => hub.trim()).filter(Boolean))]) {
+    if (normalizePlace(hubCity) === normalizePlace(query.fromCity)
+      || normalizePlace(hubCity) === normalizePlace(query.toCity)) continue;
+    try {
+      const stations = resolveCityStations(directory, hubCity, query.hubStationLimit ?? 4);
+      // 极少数目录条目缺少城市归属时，仍核验城市主站，不凭空补站名。
+      const stationNames = stations.length ? stations.map((station) => station.name) : [hubCity];
+      const pairs = await Promise.allSettled(stationNames.map(async (stationName) => {
+        const [firstLegs, secondLegs] = await Promise.all([
+          searchDirectTrains({
+            date: query.date,
+            fromCity: query.fromCity,
+            toCity: stationName,
+            limit: perLegLimit,
+          }, fetchImpl),
+          searchDirectTrains({
+            date: query.date,
+            fromCity: stationName,
+            toCity: query.toCity,
+            limit: perLegLimit,
+          }, fetchImpl),
+        ]);
+        return { firstLegs, secondLegs };
+      }));
+      const firstLegs = pairs.flatMap((pair) => pair.status === "fulfilled" ? pair.value.firstLegs : []);
+      const secondLegs = pairs.flatMap((pair) => pair.status === "fulfilled" ? pair.value.secondLegs : []);
+      results.push(...combineRailTransferTrains(firstLegs, secondLegs, hubCity, {
+        limit: query.limit ?? 3,
+        minSameStationConnectionMinutes: query.minSameStationConnectionMinutes,
+        minCrossStationConnectionMinutes: query.minCrossStationConnectionMinutes,
+        maxConnectionMinutes: query.maxConnectionMinutes,
+      }));
+      if (results.length >= (query.limit ?? 3)) break;
+    } catch (error) {
+      // 单个枢纽查询失败不应吞掉其他已经核验成功的方案。
+      console.warn(
+        `[m48] 12306 铁路中转枢纽 ${hubCity} 核验失败:`,
+        error instanceof Error ? error.message : "unknown error",
+      );
+    }
+  }
+
+  return results
+    .sort((a, b) => a.totalMinutes - b.totalMinutes
+      || a.connectionMinutes - b.connectionMinutes)
     .slice(0, query.limit ?? 3);
 }
 
