@@ -1,4 +1,7 @@
-import { haversine, estimateRailMinutes, estimateTransitCostCents, pickCityMode } from "@/lib/geo";
+import {
+  haversine, estimateRailMinutes, estimateTransitCostCents, pickCityMode, pickRailMode,
+} from "@/lib/geo";
+import { estimateIntercityPrice } from "@/lib/providers/pricing/estimate";
 import { hasExperienced, type TravelerDNA } from "@/lib/profile/dna";
 import { DOMAIN_LABEL, type Experience, type ExperienceDomain } from "./types";
 
@@ -76,6 +79,8 @@ const WEIGHTS = {
 const DEFAULT_MAX_DETOUR_METERS = 150_000;
 /** 组合价值：多近算「顺带能解锁」。 */
 const COMBO_RADIUS_METERS = 60_000;
+/** 超过这个距离就不该按市内交通计价了。 */
+const INTERCITY_SCALE_METERS = 80_000;
 /** 时间惩罚的参照：超过这个时长就算「很占时间」。 */
 const TIME_PENALTY_REFERENCE_MINUTES = 12 * 60;
 /** 金钱惩罚的参照。 */
@@ -101,8 +106,23 @@ function quoteFor(dna: TravelerDNA, field: string): string | null {
 function interestMatchOf(dna: TravelerDNA, domain: ExperienceDomain): number {
   const explicit = dna.domains[domain];
   if (explicit != null) return explicit;
+
+  // ★ 兼容老的兴趣标签。访谈可能把「早上去菜市场吃东西」记成 interests.美食
+  //   而不是 domains.food —— 两套字段各记各的，Fit 只看 domains，
+  //   结果吃货的美食体验只拿到 9 分。这里把能安全对应的补上。
+  //   只映射语义几乎重合的两个；「历史」故意不映射 ——
+  //   喜欢历史不等于喜欢博物馆，硬套会重演我们自己反对的那种误判。
+  const legacy = LEGACY_INTEREST_DOMAIN[domain];
+  if (legacy && dna.interests[legacy] != null) return dna.interests[legacy];
+
   return Object.keys(dna.domains).length === 0 ? 0.5 : 0.25;
 }
+
+/** 领域 → 老兴趣标签。只放语义重合到不会出错的。 */
+const LEGACY_INTEREST_DOMAIN: Partial<Record<ExperienceDomain, string>> = {
+  food: "美食",
+  photo: "摄影",
+};
 
 /** 到既有路线的最短距离。 */
 function detourMetersOf(exp: Experience, ctx: FitContext): number {
@@ -129,6 +149,13 @@ function comboValueOf(exp: Experience, pool: Experience[]): number {
   }
   // 3 个以上就算「一片能连起来的区域」
   return clamp01(near / 3);
+}
+
+/** 估价可能是区间，卡片上只展示一个数，取中值。 */
+function midCents(amount: { kind: "exact"; cents: number } | { kind: "range"; minCents: number; maxCents: number }): number {
+  return amount.kind === "exact"
+    ? amount.cents
+    : Math.round((amount.minCents + amount.maxCents) / 2);
 }
 
 function numericFact(exp: Experience, key: string): number | null {
@@ -191,10 +218,16 @@ export function scoreFit(
     : (numericFact(exp, "建议时长小时") ?? 0) * 60;
   const extraMinutes = Math.round(accessMinutes + ownMinutes);
 
-  // 单人成本：卡片上展示的是「为它多花多少」，人数由行程层另算
-  const accessCents = detourMeters > 0
-    ? estimateTransitCostCents(pickCityMode(detourMeters, "balanced"), detourMeters, 1)
-    : 0;
+  // 单人成本：卡片上展示的是「为它多花多少」，人数由行程层另算。
+  //
+  // ★ 必须按距离切换计价方式。原先一律走市内交通计价，
+  //   于是「绕 374 公里去霞浦」被按打车算成 ¥1176 —— 没人会打车去 374 公里外，
+  //   那是坐火车。城际距离用铁路估价，否则远处的体验会被凭空罚死。
+  const accessCents = detourMeters <= 0 ? 0
+    : detourMeters >= INTERCITY_SCALE_METERS
+      // 城际估价返回的是区间，取中值用于展示
+      ? midCents(estimateIntercityPrice(pickRailMode(detourMeters), detourMeters, 1))
+      : estimateTransitCostCents(pickCityMode(detourMeters, "balanced"), detourMeters, 1);
   const ticketYuan = numericFact(exp, "最低票价元");
   const extraCents = Math.round(accessCents + (ticketYuan != null ? ticketYuan * 100 : 0));
 

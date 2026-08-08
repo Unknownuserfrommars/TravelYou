@@ -264,3 +264,33 @@ test("Experience 必须能表达「什么时候」——这是它区别于 POI �
       `窗口类型 ${window.kind} 应当被 schema 接受`);
   }
 });
+
+// ── 在地体验源：三个真实跑出来的 bug，各自钉一颗钉子 ──
+
+test("★ 开得早但关得晚的店不是早市（抓到过 07:00–22:00 的粮油店）", async () => {
+  const { isNoteworthy, isMorningOnly } = await import("@/lib/experience/sources/local");
+  assert.equal(isMorningOnly("07:00", "10:00"), true, "早开早收才是早市");
+  assert.equal(isMorningOnly("07:00", "22:00"), false, "开得早不等于是体验");
+  assert.equal(isNoteworthy("07:00", "22:00"), false);
+});
+
+test("★ 跨零点的营业时间不能被读成「早收」（抓到过「00:30 之后就散了」）", async () => {
+  const { isMorningOnly } = await import("@/lib/experience/sources/local");
+  // 07:30–次日 00:30 是开了 17 小时，不是早市；只看小时数会把 0 点当成早
+  assert.equal(isMorningOnly("07:30", "00:30"), false);
+  assert.equal(isMorningOnly("06:00", "11:00"), true);
+});
+
+test("★ 连锁超市不算在地体验", async () => {
+  const { EXCLUDED_CATEGORY } = await import("@/lib/experience/sources/local");
+  assert.equal(EXCLUDED_CATEGORY.test("兴平宏达生鲜超市"), true);
+  assert.equal(EXCLUDED_CATEGORY.test("某某便利店"), true);
+  assert.equal(EXCLUDED_CATEGORY.test("彬州石桥子早市"), false);
+});
+
+test("★ 有半径上限用于复核 POI 真在这座城市（citylimit 会静默失效）", async () => {
+  const { MAX_LOCAL_RADIUS_METERS } = await import("@/lib/experience/sources/local");
+  // 青岛的「海泊河早市」曾被贴上「彬州」标签，偏移 1310 公里
+  assert.ok(MAX_LOCAL_RADIUS_METERS > 0 && MAX_LOCAL_RADIUS_METERS <= 100_000,
+    "半径要足够小，才能挡住跨省的错配");
+});

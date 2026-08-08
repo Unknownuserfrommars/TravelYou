@@ -2,6 +2,7 @@ import type {
   Experience, ExperienceSource, ExperienceSourceContext,
 } from "../types";
 import { railSource } from "./rail";
+import { localSource } from "./local";
 import { seedSource } from "./seed";
 
 /**
@@ -12,8 +13,9 @@ import { seedSource } from "./seed";
  * 不用级联——级联会停在第一个「够用」的源上而错过更好的。
  */
 export const SOURCES: ExperienceSource[] = [
-  railSource, // 把 12306 车次数据重组成体验（不是查票，是查「值不值得专程坐」）
-  seedSource, // 跨领域手工样本：验证 schema 扛得住非铁路领域
+  railSource,  // 把 12306 车次数据重组成体验（不是查票，是查「值不值得专程坐」）
+  localSource, // 目的地的在地体验：高德可核验营业时段里「错过就没了」的东西
+  seedSource,  // 跨领域手工样本：验证 schema 扛得住非铁路领域
 ];
 
 export interface DiscoveryResult {

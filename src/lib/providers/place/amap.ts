@@ -295,3 +295,101 @@ export class AmapPlaceProvider implements PlaceProvider {
     return findSeedCity(city.name)?.city.stayAreas ?? [];
   }
 }
+
+/**
+ * 带**可核验营业时段**的地点。
+ *
+ * ★ 只保留 `biz_ext.open_time` 有值的条目，这是有意的过滤：
+ *   拿不到「什么时候」的东西就只是个地点，不是 Experience。
+ *   探针实测覆盖率按类目差别很大（餐饮/市场≈100%，景点/博物馆≈40%），
+ *   所以这个过滤会砍掉不少条目 —— 宁可少给，也不猜一个营业时间填上去。
+ *
+ * ⚠️ 高德的 POI **排序**可能含商业因素，所以 confidence 不给满分。
+ *   我们的做法是不依赖它的排序，只取它的**可核验字段**（营业时间）
+ *   再用自己的规则排 —— 广告能买排名，买不到「几点关门」。
+ */
+export interface TimedPlace {
+  poiId: string;
+  name: string;
+  category: string;
+  keytag: string;
+  address: string;
+  location: GeoPoint;
+  cityName: string;
+  /** 形如 "06:00-10:00"，可能含多段 */
+  openTime: string;
+  /** 形如 "周一至周日 06:00-10:00" */
+  openTimeWeek: string | null;
+  rating: number | null;
+}
+
+export async function searchTimedPlaces(
+  cityName: string,
+  keywords: string[],
+  limitPerKeyword = 6,
+): Promise<TimedPlace[]> {
+  const out: TimedPlace[] = [];
+  const seen = new Set<string>();
+
+  for (const keyword of keywords) {
+    const cacheKey = `amap:timed:${cityName}:${keyword}`;
+    const cached = readCache("place_cache", cacheKey);
+    let places: TimedPlace[];
+
+    if (cached) {
+      places = cached.payload as TimedPlace[];
+    } else {
+      let json: Record<string, unknown>;
+      try {
+        json = await amapGet("/place/text", {
+          keywords: keyword, city: cityName, citylimit: "true",
+          offset: String(limitPerKeyword * 3), page: "1", extensions: "all",
+        }, TIMEOUT_MS.poi);
+      } catch {
+        continue; // 单个关键词失败不影响其他
+      }
+
+      const pois = (json.pois ?? []) as {
+        id: string; name: string; type: string; keytag?: string | string[];
+        location: string; address?: string | string[];
+        biz_ext?: { open_time?: string | string[]; opentime2?: string | string[]; rating?: string | string[] };
+      }[];
+
+      places = [];
+      for (const poi of pois) {
+        const biz = poi.biz_ext ?? {};
+        const openTime = flat(biz.open_time);
+        // ★ 没有可核验的时段就不算体验
+        if (!openTime) continue;
+        const rating = Number(flat(biz.rating));
+        places.push({
+          poiId: poi.id,
+          name: poi.name,
+          category: poi.type,
+          keytag: flat(poi.keytag) || keyword,
+          address: flat(poi.address),
+          location: parseLocation(poi.location),
+          cityName,
+          openTime,
+          openTimeWeek: flat(biz.opentime2) || null,
+          rating: Number.isFinite(rating) && rating > 0 ? rating : null,
+        });
+        if (places.length >= limitPerKeyword) break;
+      }
+      writeCache("place_cache", cacheKey, "amap", "timed_search", places, TTL_MS.poi);
+    }
+
+    for (const p of places) {
+      if (seen.has(p.poiId)) continue;
+      seen.add(p.poiId);
+      out.push(p);
+    }
+  }
+
+  return out;
+}
+
+function flat(v: string | string[] | undefined): string {
+  if (Array.isArray(v)) return v.join("").trim();
+  return (v ?? "").trim();
+}
