@@ -26,6 +26,8 @@ function hoursText(minutes: number): string {
 }
 
 const yuan = (cents: number) => `¥${Math.round(cents / 100).toLocaleString("zh-CN")}`;
+const cityScope = (city: { cityName: string; areaName?: string }) =>
+  city.areaName ? `${city.cityName} · ${city.areaName}` : city.cityName;
 function amountText(a: BudgetAmount): string {
   return a.kind === "exact" ? yuan(a.cents) : `${yuan(a.minCents)} – ${yuan(a.maxCents)}`;
 }
@@ -79,7 +81,9 @@ export default function TripDetail({ params }: { params: Promise<{ id: string }>
     }
     lines.push("");
     for (const day of plan.days) {
-      lines.push(`## 第 ${day.dayIndex} 天 · ${day.date} · ${day.cityName}${day.theme ? ` — ${day.theme}` : ""}`);
+      const segment = plan.citySegments.find((city) => city.cityName === day.cityName);
+      lines.push(`## 第 ${day.dayIndex} 天 · ${day.date} · ${segment ? cityScope(segment) : day.cityName}`
+        + `${day.theme ? ` — ${day.theme}` : ""}`);
       day.activities.forEach((a, i) => {
         lines.push(`- **${a.startTime}** ${a.name}（${a.durationMinutes} 分钟${a.ticketCents ? `，门票 ${yuan(a.ticketCents)}/人` : ""}）`);
         lines.push(`  - ${a.reason}`);
@@ -109,7 +113,7 @@ export default function TripDetail({ params }: { params: Promise<{ id: string }>
         <h1 className="text-xl font-semibold">{s.title}</h1>
         <p className="muted text-sm">
           {s.startDate} → {s.endDate} · {s.totalDays} 天 · {s.travelers.count} 人 ·
-          {plan.citySegments.map((c) => c.cityName).join(" → ")}
+          {plan.citySegments.map(cityScope).join(" → ")}
         </p>
         <div className="no-print flex flex-wrap gap-2">
           {["budget", "balanced", "comfortable"].map((m) => (
@@ -246,7 +250,9 @@ export default function TripDetail({ params }: { params: Promise<{ id: string }>
         <section key={day.dayIndex} className="panel p-5">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-base font-semibold">
-              第 {day.dayIndex} 天 · {day.cityName}
+              第 {day.dayIndex} 天 · {cityScope(
+                plan.citySegments.find((city) => city.cityName === day.cityName) ?? day,
+              )}
               {day.theme && <span className="muted font-normal"> — {day.theme}</span>}
             </h2>
             <span className="muted text-xs">

@@ -26,6 +26,16 @@ export const DEPARTURE_BUFFER_MINUTES: Record<"rail" | "flight" | "mixed", numbe
 
 /** 中转最短衔接时间：低于此值视为赶不上，直接丢弃。 */
 export const MIN_FLIGHT_CONNECTION_MINUTES = 90;
+/** 铁路站内换乘至少留 30 分钟。 */
+export const MIN_RAIL_SAME_STATION_CONNECTION_MINUTES = 30;
+/** 同一城市跨站换乘至少留 2 小时，时间中包含自行前往另一车站。 */
+export const MIN_RAIL_CROSS_STATION_CONNECTION_MINUTES = 2 * 60;
+/** 超过 6 小时的铁路等待不再算合理中转。 */
+export const MAX_RAIL_CONNECTION_MINUTES = 6 * 60;
+/** 每次无直达时最多尝试的候选铁路枢纽数，避免对 12306 造成无界查询。 */
+export const RAIL_TRANSFER_HUB_LIMIT = 4;
+/** 每个候选枢纽最多核验的客运站数。 */
+export const RAIL_TRANSFER_STATION_LIMIT = 4;
 
 /** 低于这个直线距离不查航班：高铁门到门基本都赢，查了是浪费配额。 */
 export const FLIGHT_MIN_METERS = 800_000;

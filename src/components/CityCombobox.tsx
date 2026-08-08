@@ -1,25 +1,26 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { searchCities, type CityOption } from "@/lib/cities";
+import { findCity, searchCities, type CityOption } from "@/lib/cities";
 
 /**
- * 可搜索、可选择的城市输入框。
- *
- * ★ 允许自由输入。列表只是常见目的地的快捷入口——配了高德 Key 后
- *   任何能被地理编码的城市都成立，把它做成白名单会平白挡掉合法输入。
- * 支持中文、拼音、缩写搜索（北京 / beijing / bj）。
+ * 基于官方行政区划快照的可搜索城市选择框。
+ * 未知自由文本不会被提交，避免把错别字或不存在的城市送进 12306 / 地理编码。
  */
 export function CityCombobox({
   value,
   onChange,
   placeholder,
   ariaLabel,
+  allowEmpty = false,
+  includeAreaMatches = false,
 }: {
   value: string;
-  onChange: (next: string) => void;
+  onChange: (next: string, selected?: CityOption) => void;
   placeholder?: string;
   ariaLabel?: string;
+  allowEmpty?: boolean;
+  includeAreaMatches?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState(value);
@@ -27,41 +28,66 @@ export function CityCombobox({
   const wrapRef = useRef<HTMLDivElement>(null);
   const listId = useId();
 
-  // 外部值变化时同步（例如「采用建议顺序」整体重排）
   useEffect(() => { setQuery(value); }, [value]);
 
   const matches = useMemo<CityOption[]>(
-    () => searchCities(open ? query : "", 10),
-    [query, open],
+    () => searchCities(open ? query : value, 15, includeAreaMatches),
+    [query, value, open, includeAreaMatches],
   );
 
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (!wrapRef.current?.contains(e.target as Node)) {
+    const onPointerDown = (event: PointerEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) {
         setOpen(false);
-        setQuery(value); // 未选择就收起时，恢复成已确认的值
+        setQuery(value);
       }
     };
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [open, value]);
 
-  function commit(next: string) {
-    onChange(next.trim());
-    setQuery(next.trim());
+  function commit(city: CityOption) {
+    onChange(city.name, city);
+    setQuery(city.name);
     setOpen(false);
   }
 
-  function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (!open && (e.key === "ArrowDown" || e.key === "Enter")) { setOpen(true); return; }
+  function commitTypedValue() {
+    const trimmed = query.trim();
+    if (!trimmed && allowEmpty) {
+      onChange("");
+      setQuery("");
+      setOpen(false);
+      return;
+    }
+    const exact = findCity(trimmed);
+    if (exact) commit(exact);
+    else setQuery(value);
+  }
+
+  function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (!open && (event.key === "ArrowDown" || event.key === "Enter")) {
+      event.preventDefault();
+      setOpen(true);
+      return;
+    }
     if (!open) return;
-    if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => Math.min(i + 1, matches.length - 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(i - 1, 0)); }
-    else if (e.key === "Enter") {
-      e.preventDefault();
-      commit(matches[active]?.name ?? query); // 无匹配时接受自由输入
-    } else if (e.key === "Escape") { setOpen(false); setQuery(value); }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActive((index) => Math.min(index + 1, matches.length - 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActive((index) => Math.max(index - 1, 0));
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const selected = matches[active];
+      if (selected) commit(selected);
+      else commitTypedValue();
+    } else if (event.key === "Escape") {
+      setOpen(false);
+      setQuery(value);
+    }
   }
 
   return (
@@ -75,26 +101,37 @@ export function CityCombobox({
         aria-label={ariaLabel}
         placeholder={placeholder}
         value={query}
-        onChange={(e) => { setQuery(e.target.value); setOpen(true); setActive(0); }}
+        onChange={(event) => { setQuery(event.target.value); setOpen(true); setActive(0); }}
         onFocus={() => setOpen(true)}
-        onBlur={() => onChange(query.trim())}  // 自由输入也要生效
+        onBlur={commitTypedValue}
         onKeyDown={onKeyDown}
       />
-      {open && matches.length > 0 && (
+      {open && (
         <ul id={listId} role="listbox" className="combobox-list">
-          {matches.map((city, i) => (
+          {matches.map((city, index) => (
             <li
-              key={city.name}
+              key={city.code}
               role="option"
-              aria-selected={i === active}
-              className={`combobox-option ${i === active ? "is-active" : ""}`}
-              onMouseEnter={() => setActive(i)}
-              onPointerDown={(e) => { e.preventDefault(); commit(city.name); }}
+              aria-selected={index === active}
+              className={`combobox-option ${index === active ? "is-active" : ""}`}
+              onMouseEnter={() => setActive(index)}
+              // pointerdown 只用于阻止输入框先 blur；等完整 click 结束后再打开
+              // 区县弹窗，避免 pointerup 穿透到刚出现的弹窗并误选同位置的区县。
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => commit(city)}
             >
-              <span>{city.name}</span>
-              <span className="muted text-xs">{city.region}</span>
+              <span className="min-w-0">
+                <span className="block truncate">{city.officialName}</span>
+                {city.matchedArea && (
+                  <span className="text-xs text-[var(--accent)]">匹配区县：{city.matchedArea.name}</span>
+                )}
+              </span>
+              <span className="muted shrink-0 text-xs">{city.region}</span>
             </li>
           ))}
+          {matches.length === 0 && (
+            <li className="muted px-3 py-2 text-sm">未找到官方行政区划中的城市</li>
+          )}
         </ul>
       )}
     </div>

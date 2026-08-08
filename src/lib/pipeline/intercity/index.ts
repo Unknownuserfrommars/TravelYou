@@ -8,7 +8,7 @@ import type { RouteCandidate, RouteStrategy, StrategyContext } from "./types";
 export * from "./types";
 export * from "./constants";
 export { rankCandidates, generalizedCost, explainChoice, MODE_WEIGHTS } from "./cost";
-export { isOvernightSleeper } from "./strategies/rail";
+export { candidateRailTransferHubs, isOvernightSleeper } from "./strategies/rail";
 
 /**
  * 技能注册表。
@@ -18,7 +18,7 @@ export { isOvernightSleeper } from "./strategies/rail";
  * 加一种新走法 = 加一个文件 + 在这里注册，比较逻辑完全不用动。
  */
 export const STRATEGIES: RouteStrategy[] = [
-  railStrategy,          // 直达 + 夕发朝至卧铺（不消耗航班配额）
+  railStrategy,          // 直达 + 夕发朝至卧铺 + 12306 核验中转（不消耗航班配额）
   flightStrategy,        // 直飞 + 邻近机场
   transferFlightStrategy, // 中转航班
 ];

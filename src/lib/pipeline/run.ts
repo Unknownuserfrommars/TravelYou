@@ -32,6 +32,7 @@ import { STAY_RATE, computeBudget, roomsFor } from "./rebudget";
 import { hasFatal, needsRepair, validateAndFix, type ValidateContext } from "./validate";
 import { critiquePlan } from "./critic";
 import { loadDNA } from "@/lib/profile/store";
+import { geocodeScope } from "@/lib/cities";
 
 /**
  * 生成管线（规格书 §7）。
@@ -201,7 +202,34 @@ async function buildPlan(
   const originLoc = await provider.geocodeCity(request.originCity);
   const returnLoc = await provider.geocodeCity(request.returnCity);
   const cityLocs: CityLocation[] = [];
-  for (const c of ordered) cityLocs.push(await provider.geocodeCity(c.name));
+  const areaByCity = new Map<string, { areaName: string; areaCode: string }>();
+  for (const requestedCity of ordered) {
+    const base = await provider.geocodeCity(requestedCity.name);
+    if (!requestedCity.areaName || !requestedCity.areaCode) {
+      cityLocs.push(base);
+      continue;
+    }
+
+    let scoped = base;
+    try {
+      scoped = await provider.geocodeCity(
+        geocodeScope(requestedCity.cityCode, requestedCity.areaName),
+      );
+    } catch (error) {
+      // 离线 seed 只认识少量城市；允许它继续用城市中心，随后会按地址做区县过滤。
+      if (provider.sourceType === "live") throw error;
+    }
+    const areaAdcode = /^\d{6}$/u.test(requestedCity.areaCode)
+      ? requestedCity.areaCode
+      : scoped.adcode;
+    const location = scoped === base ? base.location : scoped.location;
+    const resolved = { ...base, adcode: areaAdcode, location };
+    cityLocs.push(resolved);
+    areaByCity.set(resolved.name, {
+      areaName: requestedCity.areaName,
+      areaCode: requestedCity.areaCode,
+    });
+  }
 
   // ── Step 2: order_cities（用户顺序为准，此处只算段时长）──
   setStage(jobId, "order_cities");
@@ -222,7 +250,13 @@ async function buildPlan(
   setStage(jobId, "fetch_pois");
   const poiByCity = new Map<string, VerifiedPlace[]>();
   for (const loc of cityLocs) {
-    const pois = await provider.searchPois(loc, request.interests, MAX_POI_PER_CITY);
+    let pois = await provider.searchPois(loc, request.interests, MAX_POI_PER_CITY);
+    const selectedArea = areaByCity.get(loc.name);
+    if (selectedArea && provider.sourceType === "seed") {
+      // seed 没有区县 API：只保留地址明确落在所选区县的条目，绝不把全市 POI
+      // 伪装成精确区县结果。
+      pois = pois.filter((poi) => poi.address.includes(selectedArea.areaName));
+    }
     if (pois.length < 2) throw new AppError("E-PLACE-002", loc.name);
     poiByCity.set(loc.name, pois);
   }
@@ -256,6 +290,7 @@ async function buildPlan(
     return {
       index: i,
       cityName: loc.name,
+      ...areaByCity.get(loc.name),
       adcode: loc.adcode,
       location: loc.location,
       cityTier: loc.tier,
@@ -372,13 +407,17 @@ async function buildPlan(
   setStage(jobId, "gen_skeleton");
   const stayHints = cityLocs.map((loc) => ({
     cityName: loc.name,
-    areas: provider.stayAreas(loc).map((a) => a.name),
+    areaName: areaByCity.get(loc.name)?.areaName,
+    areas: areaByCity.has(loc.name)
+      ? [areaByCity.get(loc.name)!.areaName]
+      : provider.stayAreas(loc).map((a) => a.name),
   }));
   const skeletonPrompt = buildSkeletonPrompt({
     request,
     totalDays,
     orderedCities: citySegments.map((s) => ({
       cityName: s.cityName,
+      areaName: s.areaName,
       dayCount: s.dayIndexes.length,
       nights: s.nights,
       poiHighlights: (poiByCity.get(s.cityName) ?? []).slice(0, 5).map((p) => p.name),
@@ -410,6 +449,14 @@ async function buildPlan(
       stayAreas.set(s.cityName, { areaName: s.areaName, areaReason: s.areaReason });
     }
   }
+  // 用户指定区县是硬范围，优先级高于模型给出的住宿商圈建议。
+  for (const segment of citySegments) {
+    if (!segment.areaName) continue;
+    stayAreas.set(segment.cityName, {
+      areaName: segment.areaName,
+      areaReason: `按你指定的 ${segment.areaName} 范围安排，减少跨区往返`,
+    });
+  }
   const title = skeleton.success
     ? skeleton.data.title
     : `${citySegments.map((s) => s.cityName).join("—")} ${totalDays} 日行程`;
@@ -427,6 +474,7 @@ async function buildPlan(
     const dayPrompt = buildDayPrompt({
       request,
       cityName: seg.cityName,
+      areaName: seg.areaName,
       distanceFromCenterKm,
       dayEntries: seg.dayIndexes.map((di) => ({
         dayIndex: di,
@@ -675,7 +723,7 @@ async function buildPlan(
       const fallback = provider.stayAreas({ name: s.cityName, adcode: s.adcode, tier: s.cityTier, location: s.location })[0];
       return {
         cityName: s.cityName,
-        areaName: hint?.areaName ?? fallback?.name ?? `${s.cityName}市中心`,
+        areaName: s.areaName ?? hint?.areaName ?? fallback?.name ?? `${s.cityName}市中心`,
         areaReason: hint?.areaReason ?? fallback?.reason ?? "交通便利，便于往返各景点",
         checkInDate: s.arriveDate,
         checkOutDate: addDays(s.departDate, 1),

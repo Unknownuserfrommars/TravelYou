@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { AUTH_DISABLED } from "@/lib/auth/config";
 import { CityCombobox } from "@/components/CityCombobox";
+import { DistrictPickerDialog } from "@/components/DistrictPickerDialog";
 import { FieldLabel, InfoHint } from "@/components/InfoHint";
+import { findCity, getCityByCode, type AreaOption, type CityOption } from "@/lib/cities";
 
 const INTERESTS = ["历史", "人文", "自然", "美食", "购物", "摄影", "亲子", "夜生活"];
 const MODE_LABELS: Record<string, string> = {
@@ -37,13 +39,25 @@ const HINTS = {
   budget:
     "整趟行程的全包预算，含往返大交通、住宿、当地交通、餐饮和门票。"
     + "填「不确定」则不做超支判断，系统仍会按所选风格给出完整的花费预估。",
-  cities: "按你想走的顺序添加目的地。可以用上下箭头调整先后，也可以让系统给一个更顺路的顺序。",
+  cities: "先选城市，再在弹窗中选择区/县；区/县可以不选，默认按全市规划。县级市、县、自治县、旗等也都包含在内。",
   interests: "可多选，用来筛选景点类型。至少选一项效果更好。",
 } as const;
 
 interface Plan { id: string; displayName: string; modelId: string; thinking: boolean; baseCredits: number }
 interface Quote { quoteId: string; quotedCredits: number; tripDays: number; available: number; sufficient: boolean }
 interface Suggestion { suggestedOrder: string[]; savedMinutes: number; changed: boolean; estimated: boolean }
+
+interface DestinationChoice {
+  cityName: string;
+  cityCode?: string;
+  areaName?: string;
+  areaCode?: string;
+}
+
+function destination(cityName: string): DestinationChoice {
+  const city = findCity(cityName);
+  return city ? { cityName: city.name, cityCode: city.code } : { cityName };
+}
 
 function today(offset = 0) {
   return new Intl.DateTimeFormat("en-CA", {
@@ -65,7 +79,14 @@ export default function PlanPage() {
   const [returnCity, setReturnCity] = useState("");
   const [startDate, setStartDate] = useState(today(7));
   const [endDate, setEndDate] = useState(today(10));
-  const [cities, setCities] = useState<string[]>(["北京", "天津"]);
+  const [cities, setCities] = useState<DestinationChoice[]>([
+    destination("北京"), destination("天津"),
+  ]);
+  const [districtPicker, setDistrictPicker] = useState<{
+    index: number;
+    city: CityOption;
+    value: AreaOption | null;
+  } | null>(null);
 
   // 默认 1 人独自 —— 不预设用户是情侣出行
   const [groupType, setGroupType] = useState<GroupType>("solo");
@@ -157,7 +178,8 @@ export default function PlanPage() {
     1,
     Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86_400_000) + 1,
   );
-  const cleanCities = cities.map((c) => c.trim()).filter(Boolean);
+  const cleanDestinations = cities.filter((city) => city.cityName.trim());
+  const cleanCities = cleanDestinations.map((city) => city.cityName.trim());
   const tooManyCities = cleanCities.length > totalDays;
   const badDates = endDate < startDate;
 
@@ -179,7 +201,12 @@ export default function PlanPage() {
       returnCity: (returnCity.trim() || originCity).trim(),
       startDate,
       endDate,
-      cities: cleanCities.map((name, i) => ({ name, order: i })),
+      cities: cleanDestinations.map((city, i) => ({
+        name: city.cityName.trim(),
+        order: i,
+        ...(city.cityCode ? { cityCode: city.cityCode } : {}),
+        ...(city.areaName ? { areaName: city.areaName, areaCode: city.areaCode } : {}),
+      })),
       travelers,
       totalBudget: {
         amountCents: budgetKnown ? Math.round(budgetYuan * 100) : UNKNOWN_BUDGET,
@@ -198,6 +225,18 @@ export default function PlanPage() {
     const [moved] = next.splice(from, 1);
     next.splice(to, 0, moved);
     setCities(next);
+    setSuggestion(null);
+    setQuote(null);
+  }
+
+  function applySuggestedOrder(order: string[]) {
+    const remaining = [...cities];
+    const reordered: DestinationChoice[] = [];
+    for (const name of order) {
+      const index = remaining.findIndex((city) => city.cityName === name);
+      if (index >= 0) reordered.push(remaining.splice(index, 1)[0]);
+    }
+    setCities([...reordered, ...remaining]);
     setSuggestion(null);
     setQuote(null);
   }
@@ -313,7 +352,7 @@ export default function PlanPage() {
           <div>
             <FieldLabel hint={HINTS.returnCity}>返程城市</FieldLabel>
             <CityCombobox value={returnCity} onChange={setReturnCity}
-              placeholder={`默认同出发地（${originCity || "—"}）`} ariaLabel="返程城市" />
+              allowEmpty placeholder={`默认同出发地（${originCity || "—"}）`} ariaLabel="返程城市" />
           </div>
           <div>
             <label className="label">出发日期</label>
@@ -331,22 +370,54 @@ export default function PlanPage() {
           <div className="mb-2 flex items-center justify-between">
             <FieldLabel hint={HINTS.cities}>目的地城市（共 {totalDays} 天）</FieldLabel>
             <button type="button" className="btn btn-ghost"
-              onClick={() => setCities([...cities, ""])}>+ 添加</button>
+              onClick={() => setCities([...cities, { cityName: "" }])}>+ 添加</button>
           </div>
           <div className="space-y-2">
             {cities.map((city, i) => (
               <div key={i} className="city-row">
                 <span className="muted w-5 shrink-0 text-center text-xs">{i + 1}</span>
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 space-y-1">
                   <CityCombobox
-                    value={city}
+                    value={city.cityName}
                     ariaLabel={`第 ${i + 1} 个目的地`}
-                    placeholder="输入城市名 / 拼音，如 hangzhou"
-                    onChange={(next) => {
-                      setCities(cities.map((c, k) => (k === i ? next : c)));
+                    placeholder="选择城市，如杭州；也可搜区县"
+                    allowEmpty
+                    includeAreaMatches
+                    onChange={(next, selected) => {
+                      const nextChoice: DestinationChoice = selected
+                        ? { cityName: selected.name, cityCode: selected.code }
+                        : { cityName: next };
+                      setCities(cities.map((candidate, k) => (k === i ? nextChoice : candidate)));
                       setSuggestion(null); setQuote(null);
+                      if (selected) {
+                        setDistrictPicker({
+                          index: i,
+                          city: selected,
+                          value: selected.matchedArea ?? null,
+                        });
+                      }
                     }}
                   />
+                  {city.cityName && (
+                    <button
+                      type="button"
+                      className="text-xs text-[var(--accent)] hover:underline"
+                      onClick={() => {
+                        const selected = (city.cityCode ? getCityByCode(city.cityCode) : undefined)
+                          ?? findCity(city.cityName);
+                        if (!selected) return;
+                        setDistrictPicker({
+                          index: i,
+                          city: selected,
+                          value: city.areaName && city.areaCode
+                            ? { name: city.areaName, code: city.areaCode, officialCode: /^\d{6}$/u.test(city.areaCode) }
+                            : null,
+                        });
+                      }}
+                    >
+                      {city.areaName ? `已选：${city.areaName}（修改）` : "区/县：全市（可选）"}
+                    </button>
+                  )}
                 </div>
                 <button type="button" className="icon-btn" title="上移" aria-label={`把第 ${i + 1} 个城市上移`}
                   disabled={i === 0} onClick={() => moveCity(i, i - 1)}>↑</button>
@@ -376,7 +447,7 @@ export default function PlanPage() {
                       {suggestion.estimated ? "，估算" : ""}）
                     </span>
                     <button type="button" className="btn btn-ghost ml-2"
-                      onClick={() => { setCities(suggestion.suggestedOrder); setSuggestion(null); setQuote(null); }}>
+                      onClick={() => applySuggestedOrder(suggestion.suggestedOrder)}>
                       采用
                     </button>
                   </>
@@ -565,6 +636,27 @@ export default function PlanPage() {
           </span>
         </div>
       </section>
+
+      {districtPicker && (
+        <DistrictPickerDialog
+          key={`${districtPicker.index}-${districtPicker.city.code}-${districtPicker.value?.code ?? "all"}`}
+          city={districtPicker.city}
+          value={districtPicker.value}
+          onCancel={() => setDistrictPicker(null)}
+          onConfirm={(selectedArea) => {
+            setCities((current) => current.map((candidate, index) => index === districtPicker.index
+              ? {
+                cityName: districtPicker.city.name,
+                cityCode: districtPicker.city.code,
+                ...(selectedArea ? { areaName: selectedArea.name, areaCode: selectedArea.code } : {}),
+              }
+              : candidate));
+            setDistrictPicker(null);
+            setSuggestion(null);
+            setQuote(null);
+          }}
+        />
+      )}
     </div>
   );
 }

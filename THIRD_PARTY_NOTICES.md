@@ -38,3 +38,17 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Administrative-division snapshots
+
+The 2025 mainland code list in `src/data/china-admin-divisions-2025.ts` is
+generated from the National Place Name Database snapshot mirrored by
+[yescallop/areacodes](https://github.com/yescallop/areacodes), commit
+`e2c2b2e1fb4ce1fb76e879aa0b80e229adaf950c`. That dataset is offered under
+CC0 1.0.
+
+The Hong Kong, Macao and Taiwan name transcription seed is adapted from
+[modood/Administrative-divisions-of-China](https://github.com/modood/Administrative-divisions-of-China),
+commit `c49d495b40ac73eb1a66f6eeae5f8fd10696f035`, and cross-checked against the
+government sources recorded in the generated file. The source project is MIT
+licensed; the MIT terms reproduced above apply.

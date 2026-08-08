@@ -183,6 +183,48 @@ body {
   color: var(--accent);
 }
 
+/* 目的地区/县二级选择弹窗 */
+.district-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgb(0 0 0 / 0.45);
+}
+.district-dialog {
+  width: min(36rem, 100%);
+  max-height: min(42rem, calc(100vh - 2rem));
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 0.875rem;
+  background: var(--panel);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.28);
+  padding: 1.25rem;
+}
+.district-options {
+  max-height: min(22rem, 45vh);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  padding: 0.25rem;
+}
+.district-option {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+.district-option:hover {
+  background: var(--border);
+}
+.district-option input {
+  accent-color: var(--accent);
+}
+
 @media print {
   .no-print {
     display: none !important;

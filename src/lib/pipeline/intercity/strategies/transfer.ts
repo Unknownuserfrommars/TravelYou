@@ -3,7 +3,6 @@ import {
 } from "@/lib/providers/flight/variflight";
 import { hasAirport } from "@/lib/providers/flight/city-codes";
 import { estimateIntercityPrice } from "@/lib/providers/pricing/estimate";
-import { arrivalDayOffset } from "@/lib/time";
 import {
   FLIGHT_ACCESS_MINUTES, FLIGHT_MIN_METERS, MIN_FLIGHT_CONNECTION_MINUTES,
 } from "../constants";
@@ -20,6 +19,15 @@ import { midpoint } from "@/lib/pipeline/rebudget";
  *   我们确实不知道这条中转要多少钱。
  */
 
+function dayOffset(baseDate: string, timestamp: string): number {
+  const base = Date.parse(`${baseDate}T00:00:00Z`);
+  const date = timestamp.slice(0, 10);
+  const current = Date.parse(`${date}T00:00:00Z`);
+  return Number.isFinite(base) && Number.isFinite(current)
+    ? Math.round((current - base) / 86_400_000)
+    : 0;
+}
+
 function toCandidate(itin: TransferItinerary, ctx: StrategyContext): RouteCandidate | null {
   // 衔接时间不够就是赶不上，直接丢
   if (itin.connectionMinutes.some((m) => m < MIN_FLIGHT_CONNECTION_MINUTES)) return null;
@@ -35,8 +43,8 @@ function toCandidate(itin: TransferItinerary, ctx: StrategyContext): RouteCandid
     toName: leg.toAirport || leg.toCity,
     departTime: leg.departAt.slice(11, 16),
     arriveTime: leg.arriveAt.slice(11, 16),
-    departDayOffset: 0,
-    arriveDayOffset: 0,
+    departDayOffset: dayOffset(ctx.date, leg.departAt),
+    arriveDayOffset: dayOffset(ctx.date, leg.arriveAt),
     durationMinutes: leg.durationMinutes,
     costCents: Math.round(estimatedCents / itin.legs.length),
     seatName: "经济舱",
@@ -54,7 +62,7 @@ function toCandidate(itin: TransferItinerary, ctx: StrategyContext): RouteCandid
     segments,
     departTime,
     arriveTime,
-    arriveDayOffset: arrivalDayOffset(departTime, itin.totalMinutes),
+    arriveDayOffset: dayOffset(ctx.date, itin.legs[itin.legs.length - 1].arriveAt),
     vehicleMinutes: itin.legs.reduce((s, l) => s + l.durationMinutes, 0),
     doorToDoorMinutes: itin.totalMinutes + FLIGHT_ACCESS_MINUTES,
     totalCostCents: estimatedCents,

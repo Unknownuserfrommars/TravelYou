@@ -133,7 +133,13 @@ export function describeTravelers(t: TripRequest["travelers"]): string {
 
 export interface SkeletonPromptInput {
   request: TripRequest;
-  orderedCities: { cityName: string; dayCount: number; nights: number; poiHighlights: string[] }[];
+  orderedCities: {
+    cityName: string;
+    areaName?: string;
+    dayCount: number;
+    nights: number;
+    poiHighlights: string[];
+  }[];
   legs: { fromCity: string; toCity: string; durationMinutes: number; suggestedMode: string }[];
   stayAreaHints: { cityName: string; areas: string[] }[];
   totalDays: number;
@@ -146,7 +152,8 @@ export function buildSkeletonPrompt(input: SkeletonPromptInput): string {
     `出发城市：${input.request.originCity}，返程城市：${input.request.returnCity}。`,
     `城市顺序与天数分配（必须严格遵守）：`,
     ...input.orderedCities.map(
-      (c, i) => `  ${i + 1}. ${c.cityName} —— ${c.dayCount} 天，${c.nights} 晚`,
+      (c, i) => `  ${i + 1}. ${c.cityName}${c.areaName ? `（仅限${c.areaName}）` : "（全市）"}`
+        + ` —— ${c.dayCount} 天，${c.nights} 晚`,
     ),
     `城际交通（时长为系统实测/估算，请直接采用建议方式）：`,
     ...input.legs.map(
@@ -173,6 +180,7 @@ export function buildSkeletonPrompt(input: SkeletonPromptInput): string {
       specialRequirements: input.request.specialRequirements ?? "",
       cityHighlights: input.orderedCities.map((c) => ({
         city: c.cityName,
+        area: c.areaName ?? null,
         highlights: c.poiHighlights,
       })),
     }),
@@ -184,6 +192,8 @@ export function buildSkeletonPrompt(input: SkeletonPromptInput): string {
 export interface DayPromptInput {
   request: TripRequest;
   cityName: string;
+  /** 用户明确选择的县级行政区；存在时是不可越界的硬约束。 */
+  areaName?: string;
   /** travelMinutes > 0 表示当天含城际交通，需要压缩活动量 */
   dayEntries: {
     dayIndex: number;
@@ -206,6 +216,9 @@ export function buildDayPrompt(input: DayPromptInput): string {
   const nonce = newNonce();
   const facts = [
     `请为【${input.cityName}】安排以下日期的逐日时间轴：`,
+    ...(input.areaName
+      ? [`★ 游玩范围严格限定在【${input.areaName}】；不得推荐该区县以外的地点。`]
+      : ["游玩范围：全市，不限定区县。"]),
     ...input.dayEntries.map((d) => {
       const travel =
         d.travelMinutes > 0

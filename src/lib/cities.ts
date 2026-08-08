@@ -1,118 +1,245 @@
+import divisionData from "@/data/china-admin-divisions-2025";
+
 /**
- * 城市候选表，供规划表单的下拉搜索使用。
+ * 全国城市—县级行政区选择数据。
  *
- * 这是「建议」不是「白名单」：配了高德 Key 后任何能被地理编码的城市都能用，
- * 所以输入框允许自由输入，表里只是把常见目的地放在手边。
- * pinyin / 缩写用于打字搜索（输入 beijing 或 bj 都能命中北京）。
+ * 内地以民政部国家地名信息库 2025-12-31 县级以上行政区划为准。为了让“区”
+ * 不漏项，areas 包含市辖区、县、自治县、旗、县级市、特区和林区。港澳台的
+ * 下级单位使用各自政府公开口径；完整来源和固定镜像提交见 JSON metadata。
  */
 
-export interface CityOption {
+export interface AreaOption {
+  code: string;
   name: string;
-  pinyin: string;
-  abbr: string;
-  region: string;
+  officialCode: boolean;
 }
 
-const RAW: [string, string, string, string][] = [
-  // [城市, 拼音, 缩写, 地区]
-  ["北京", "beijing", "bj", "华北"],
-  ["天津", "tianjin", "tj", "华北"],
-  ["石家庄", "shijiazhuang", "sjz", "华北"],
-  ["太原", "taiyuan", "ty", "华北"],
-  ["呼和浩特", "huhehaote", "hhht", "华北"],
-  ["大同", "datong", "dt", "华北"],
-  ["承德", "chengde", "cd", "华北"],
-  ["秦皇岛", "qinhuangdao", "qhd", "华北"],
+export type CityOptionLevel =
+  | "municipality"
+  | "prefecture"
+  | "county_city"
+  | "province_direct"
+  | "special";
 
-  ["上海", "shanghai", "sh", "华东"],
-  ["杭州", "hangzhou", "hz", "华东"],
-  ["南京", "nanjing", "nj", "华东"],
-  ["苏州", "suzhou", "sz", "华东"],
-  ["无锡", "wuxi", "wx", "华东"],
-  ["宁波", "ningbo", "nb", "华东"],
-  ["温州", "wenzhou", "wz", "华东"],
-  ["合肥", "hefei", "hf", "华东"],
-  ["黄山", "huangshan", "hs", "华东"],
-  ["济南", "jinan", "jn", "华东"],
-  ["青岛", "qingdao", "qd", "华东"],
-  ["烟台", "yantai", "yt", "华东"],
-  ["曲阜", "qufu", "qf", "华东"],
-  ["扬州", "yangzhou", "yz", "华东"],
-  ["绍兴", "shaoxing", "sx", "华东"],
-  ["嘉兴", "jiaxing", "jx", "华东"],
-  ["福州", "fuzhou", "fz", "华东"],
-  ["厦门", "xiamen", "xm", "华东"],
-  ["泉州", "quanzhou", "qz", "华东"],
-  ["南昌", "nanchang", "nc", "华东"],
-  ["景德镇", "jingdezhen", "jdz", "华东"],
+export interface CityOption {
+  code: string;
+  /** 传给规划/12306 的简洁名称，例如“北京”“杭州”。 */
+  name: string;
+  /** 官方行政区划全称，例如“北京市”“杭州市”。 */
+  officialName: string;
+  provinceName: string;
+  region: string;
+  level: CityOptionLevel;
+  officialCode: boolean;
+  aliases: string[];
+  areas: AreaOption[];
+  /** 搜索命中下属区县时，用于在结果中解释匹配原因并预选该区县。 */
+  matchedArea?: AreaOption;
+}
 
-  ["广州", "guangzhou", "gz", "华南"],
-  ["深圳", "shenzhen", "sz", "华南"],
-  ["珠海", "zhuhai", "zh", "华南"],
-  ["桂林", "guilin", "gl", "华南"],
-  ["南宁", "nanning", "nn", "华南"],
-  ["海口", "haikou", "hk", "华南"],
-  ["三亚", "sanya", "sy", "华南"],
-  ["潮州", "chaozhou", "cz", "华南"],
-  ["香港", "xianggang", "hk", "华南"],
-  ["澳门", "aomen", "am", "华南"],
+type MainlandRow = [string, string];
+const MAINLAND_ROWS = divisionData.mainland as MainlandRow[];
+const MUNICIPALITY_CODES = new Set(["110000", "120000", "310000", "500000"]);
+const SPECIAL_PROVINCE_CODES = new Set(["710000", "810000", "820000"]);
 
-  ["武汉", "wuhan", "wh", "华中"],
-  ["长沙", "changsha", "cs", "华中"],
-  ["张家界", "zhangjiajie", "zjj", "华中"],
-  ["凤凰", "fenghuang", "fh", "华中"],
-  ["郑州", "zhengzhou", "zz", "华中"],
-  ["洛阳", "luoyang", "ly", "华中"],
-  ["开封", "kaifeng", "kf", "华中"],
+const CURATED_ALIASES: Record<string, string[]> = {
+  北京: ["beijing", "bj"], 天津: ["tianjin", "tj"], 上海: ["shanghai", "sh"],
+  重庆: ["chongqing", "cq"], 石家庄: ["shijiazhuang", "sjz"], 太原: ["taiyuan", "ty"],
+  呼和浩特: ["huhehaote", "hhht"], 沈阳: ["shenyang", "sy"], 大连: ["dalian", "dl"],
+  长春: ["changchun", "cc"], 哈尔滨: ["haerbin", "heb"], 南京: ["nanjing", "nj"],
+  杭州: ["hangzhou", "hz"], 宁波: ["ningbo", "nb"], 温州: ["wenzhou", "wz"],
+  苏州: ["suzhou", "sz"], 无锡: ["wuxi", "wx"], 合肥: ["hefei", "hf"],
+  福州: ["fuzhou", "fz"], 厦门: ["xiamen", "xm"], 南昌: ["nanchang", "nc"],
+  济南: ["jinan", "jn"], 青岛: ["qingdao", "qd"], 郑州: ["zhengzhou", "zz"],
+  武汉: ["wuhan", "wh"], 长沙: ["changsha", "cs"], 广州: ["guangzhou", "gz"],
+  深圳: ["shenzhen", "sz"], 珠海: ["zhuhai", "zh"], 南宁: ["nanning", "nn"],
+  桂林: ["guilin", "gl"], 海口: ["haikou", "hk"], 三亚: ["sanya", "sy"],
+  成都: ["chengdu", "cd"], 贵阳: ["guiyang", "gy"], 昆明: ["kunming", "km"],
+  拉萨: ["lasa", "ls"], 西安: ["xian", "xa"], 兰州: ["lanzhou", "lz"],
+  西宁: ["xining", "xn"], 银川: ["yinchuan", "yc"], 乌鲁木齐: ["wulumuqi", "wlmq"],
+  香港: ["xianggang", "hongkong", "hk"], 澳门: ["aomen", "macao", "macau", "am"],
+  台北: ["taibei", "taipei", "tb"], 高雄: ["gaoxiong", "kaohsiung", "gx"],
+};
 
-  ["成都", "chengdu", "cd", "西南"],
-  ["重庆", "chongqing", "cq", "西南"],
-  ["昆明", "kunming", "km", "西南"],
-  ["丽江", "lijiang", "lj", "西南"],
-  ["大理", "dali", "dl", "西南"],
-  ["香格里拉", "xianggelila", "xgll", "西南"],
-  ["贵阳", "guiyang", "gy", "西南"],
-  ["拉萨", "lasa", "ls", "西南"],
-  ["九寨沟", "jiuzhaigou", "jzg", "西南"],
-  ["乐山", "leshan", "ls", "西南"],
+function shortName(officialName: string): string {
+  return officialName
+    .replace(/特别行政区$/u, "")
+    .replace(/地区$/u, "")
+    .replace(/盟$/u, "")
+    .replace(/市$/u, "");
+}
 
-  ["西安", "xian", "xa", "西北"],
-  ["兰州", "lanzhou", "lz", "西北"],
-  ["敦煌", "dunhuang", "dh", "西北"],
-  ["银川", "yinchuan", "yc", "西北"],
-  ["西宁", "xining", "xn", "西北"],
-  ["乌鲁木齐", "wulumuqi", "wlmq", "西北"],
-  ["喀什", "kashi", "ks", "西北"],
-  ["吐鲁番", "tulufan", "tlf", "西北"],
+function aliasesFor(name: string, officialName: string): string[] {
+  return [...new Set([name, officialName, ...(CURATED_ALIASES[name] ?? [])])];
+}
 
-  ["沈阳", "shenyang", "sy", "东北"],
-  ["大连", "dalian", "dl", "东北"],
-  ["长春", "changchun", "cc", "东北"],
-  ["哈尔滨", "haerbin", "heb", "东北"],
-  ["延吉", "yanji", "yj", "东北"],
-];
+function area(code: string, name: string, officialCode = true): AreaOption {
+  return { code, name, officialCode };
+}
 
-export const CITY_OPTIONS: CityOption[] = RAW.map(([name, pinyin, abbr, region]) => ({
-  name, pinyin, abbr, region,
-}));
+function mainlandOptions(): CityOption[] {
+  const provinces = MAINLAND_ROWS.filter(
+    ([code]) => code.endsWith("0000") && !SPECIAL_PROVINCE_CODES.has(code),
+  );
+  const prefectures = MAINLAND_ROWS.filter(
+    ([code]) => !code.endsWith("0000") && code.endsWith("00"),
+  );
+  const counties = MAINLAND_ROWS.filter(([code]) => !code.endsWith("00"));
+  const prefectureByCode = new Map(prefectures);
+  const provinceByPrefix = new Map(provinces.map(([code, name]) => [code.slice(0, 2), name]));
+  const out = new Map<string, CityOption>();
 
-/** 按名称 / 拼音 / 缩写模糊匹配，完全匹配和前缀匹配排在前面。 */
-export function searchCities(query: string, limit = 12): CityOption[] {
+  for (const [provinceCode, provinceName] of provinces) {
+    if (!MUNICIPALITY_CODES.has(provinceCode)) continue;
+    const children = counties
+      .filter(([code]) => code.startsWith(provinceCode.slice(0, 2)))
+      .map(([code, name]) => area(code, name));
+    const name = shortName(provinceName);
+    out.set(provinceCode, {
+      code: provinceCode, name, officialName: provinceName, provinceName,
+      region: "直辖市", level: "municipality", officialCode: true,
+      aliases: aliasesFor(name, provinceName), areas: children,
+    });
+  }
+
+  for (const [code, officialName] of prefectures) {
+    const provinceName = provinceByPrefix.get(code.slice(0, 2));
+    if (!provinceName) continue;
+    const children = counties
+      .filter(([countyCode]) => countyCode.slice(0, 4) === code.slice(0, 4))
+      .map(([countyCode, countyName]) => area(countyCode, countyName));
+    const name = shortName(officialName);
+    out.set(code, {
+      code, name, officialName, provinceName, region: provinceName,
+      level: "prefecture", officialCode: true,
+      aliases: aliasesFor(name, officialName), areas: children,
+    });
+  }
+
+  for (const [code, officialName] of counties) {
+    const provinceName = provinceByPrefix.get(code.slice(0, 2));
+    if (!provinceName || MUNICIPALITY_CODES.has(`${code.slice(0, 2)}0000`)) continue;
+    const parentCode = `${code.slice(0, 4)}00`;
+    const parentName = prefectureByCode.get(parentCode);
+    const isCountyCity = officialName.endsWith("市");
+    const isProvinceDirect = !parentName;
+    if (!isCountyCity && !isProvinceDirect) continue;
+
+    const name = shortName(officialName);
+    out.set(code, {
+      code, name, officialName, provinceName,
+      region: parentName ? `${provinceName} · ${parentName}` : `${provinceName} · 省直辖`,
+      level: isCountyCity ? "county_city" : "province_direct",
+      officialCode: true, aliases: aliasesFor(name, officialName), areas: [],
+    });
+  }
+
+  return [...out.values()];
+}
+
+function specialOptions(): CityOption[] {
+  const hongKongAreas = divisionData.special.hongKong.map((name, index) =>
+    area(`HK-${String(index + 1).padStart(2, "0")}`, name, false));
+  const macaoAreas = divisionData.special.macao.map((name, index) =>
+    area(`MO-${String(index + 1).padStart(2, "0")}`, name, false));
+
+  const out: CityOption[] = [
+    {
+      code: "810000", name: "香港", officialName: "香港特别行政区",
+      provinceName: "香港特别行政区", region: "特别行政区", level: "special",
+      officialCode: true, aliases: aliasesFor("香港", "香港特别行政区"), areas: hongKongAreas,
+    },
+    {
+      code: "820000", name: "澳门", officialName: "澳门特别行政区",
+      provinceName: "澳门特别行政区", region: "特别行政区", level: "special",
+      officialCode: true, aliases: aliasesFor("澳门", "澳门特别行政区"), areas: macaoAreas,
+    },
+  ];
+
+  Object.entries(divisionData.special.taiwan).forEach(([officialName, names], cityIndex) => {
+    const name = shortName(officialName);
+    const code = `TW-${String(cityIndex + 1).padStart(2, "0")}`;
+    out.push({
+      code, name, officialName, provinceName: "台湾省", region: "台湾省",
+      level: "special", officialCode: false, aliases: aliasesFor(name, officialName),
+      areas: names.map((areaName, areaIndex) =>
+        area(`${code}-${String(areaIndex + 1).padStart(2, "0")}`, areaName, false)),
+    });
+  });
+
+  return out;
+}
+
+export const CITY_OPTIONS: CityOption[] = [...mainlandOptions(), ...specialOptions()]
+  .sort((a, b) => a.code.localeCompare(b.code));
+
+const CITY_BY_CODE = new Map(CITY_OPTIONS.map((city) => [city.code, city]));
+
+export const MAINLAND_COUNTY_CODES = MAINLAND_ROWS
+  .filter(([code]) => !code.endsWith("00"))
+  .map(([code]) => code);
+
+export const ADMIN_DIVISION_METADATA = divisionData.metadata;
+
+export const ADMIN_DIVISION_STATS = {
+  ...divisionData.metadata.counts,
+  selectableCities: CITY_OPTIONS.length,
+  selectableAreas: CITY_OPTIONS.reduce((sum, city) => sum + city.areas.length, 0),
+};
+
+export function getCityByCode(code: string): CityOption | undefined {
+  return CITY_BY_CODE.get(code);
+}
+
+export function findCity(value: string): CityOption | undefined {
+  const query = value.trim().toLowerCase();
+  if (!query) return undefined;
+  return CITY_OPTIONS.find((city) =>
+    city.name.toLowerCase() === query
+    || city.officialName.toLowerCase() === query
+    || city.aliases.some((alias) => alias.toLowerCase() === query));
+}
+
+function textScore(value: string, query: string): number {
+  const lower = value.toLowerCase();
+  if (lower === query) return 100;
+  if (lower.startsWith(query)) return 70;
+  if (lower.includes(query)) return 40;
+  return -1;
+}
+
+/** 按正式名称、常用简称、常用拼音和下属区县模糊匹配。 */
+export function searchCities(query: string, limit = 12, includeAreaMatches = true): CityOption[] {
   const q = query.trim().toLowerCase();
   if (!q) return CITY_OPTIONS.slice(0, limit);
 
   const scored: { city: CityOption; score: number }[] = [];
   for (const city of CITY_OPTIONS) {
-    const haystacks = [city.name, city.pinyin, city.abbr];
-    let score = -1;
-    for (const h of haystacks) {
-      const lower = h.toLowerCase();
-      if (lower === q) { score = Math.max(score, 3); continue; }
-      if (lower.startsWith(q)) { score = Math.max(score, 2); continue; }
-      if (lower.includes(q)) { score = Math.max(score, 1); }
+    let score = Math.max(
+      ...[city.name, city.officialName, city.provinceName, ...city.aliases]
+        .map((value) => textScore(value, q)),
+    );
+    let matchedArea: AreaOption | undefined;
+    if (includeAreaMatches) {
+      for (const candidate of city.areas) {
+        const candidateScore = textScore(candidate.name, q);
+        if (candidateScore >= 0 && candidateScore + 5 > score) {
+          score = candidateScore + 5;
+          matchedArea = candidate;
+        }
+      }
     }
-    if (score >= 0) scored.push({ city, score });
+    if (score >= 0) scored.push({ city: matchedArea ? { ...city, matchedArea } : city, score });
   }
-  scored.sort((a, b) => b.score - a.score || a.city.name.localeCompare(b.city.name, "zh"));
-  return scored.slice(0, limit).map((s) => s.city);
+
+  scored.sort((a, b) =>
+    b.score - a.score
+    || a.city.officialName.localeCompare(b.city.officialName, "zh-CN"));
+  return scored.slice(0, limit).map(({ city }) => city);
+}
+
+export function geocodeScope(cityCode: string | undefined, areaName: string): string {
+  const city = cityCode ? getCityByCode(cityCode) : undefined;
+  if (!city) return areaName;
+  return `${city.provinceName}${city.officialName}${areaName}`;
 }
