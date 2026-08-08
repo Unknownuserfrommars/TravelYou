@@ -1,5 +1,6 @@
 import type { DayPlan, Pace, TripPlan } from "@/lib/types/trip";
 import { zTripPlan } from "@/lib/types/trip";
+import { removeDuplicateActivities } from "./deduplicate";
 
 /**
  * 规格书 §10 校验规则表。
@@ -90,21 +91,12 @@ export function validateAndFix(
     }
   }
 
+  // ── V-POI-03：全程去重（auto_fix）──
+  // 主生成管线会优先换成同城可靠候选；校验层没有候选池，因此以删除作为最后兜底。
+  removeDuplicateActivities(plan.days);
+
   for (const day of plan.days) {
     fixDay(day, ctx, violations);
-  }
-
-  // ── V-POI-03：全程 POI 重复率 ≤ 10% ──
-  const allPoi = plan.days.flatMap((d) => d.activities.map((a) => a.poiId));
-  if (allPoi.length) {
-    const dupCount = allPoi.length - new Set(allPoi).size;
-    if (dupCount / allPoi.length > 0.1) {
-      violations.push({
-        rule: "V-POI-03",
-        action: "model_repair",
-        message: `全程 POI 重复率 ${Math.round((dupCount / allPoi.length) * 100)}% 超过 10%`,
-      });
-    }
   }
 
   // ── V-PRICE-01 / V-BUDGET-02：价格必须有来源标记 ──

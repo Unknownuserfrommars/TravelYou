@@ -74,6 +74,16 @@ function fakeStrategy(
   } as unknown as RouteStrategy;
 }
 
+function emptyRailStrategy(): RouteStrategy {
+  return {
+    name: "rail",
+    description: "empty rail",
+    produces: ["train", "highspeed_rail"],
+    applies: () => true,
+    async run() { return { candidates: [], flightLookupsUsed: 0 }; },
+  };
+}
+
 /** 临时替换注册表内容，测完还原。 */
 async function withStrategies<T>(list: RouteStrategy[], fn: () => Promise<T>): Promise<T> {
   const saved = STRATEGIES.splice(0, STRATEGIES.length, ...list);
@@ -156,4 +166,33 @@ test("真实注册表里每个策略都声明了 produces，否则禁用判断�
     assert.ok(Array.isArray(s.produces) && s.produces.length > 0,
       `策略 ${s.name} 未声明 produces`);
   }
+});
+
+test("★ 铁路无方案时即使低于航空距离阈值也会自动尝试飞机", async () => {
+  let flightRuns = 0;
+  const flight = fakeStrategy("flight", "flight", 40_000, () => { flightRuns++; });
+  flight.applies = () => false; // 模拟距离低于常规 800km 阈值
+
+  const result = await withStrategies(
+    [emptyRailStrategy(), flight],
+    () => planIntercityLeg(ctx({ distanceMeters: 500_000 })),
+  );
+
+  assert.equal(flightRuns, 1);
+  assert.equal(result?.winner?.mode, "flight");
+});
+
+test("铁路有可售方案时仍遵守航空距离阈值，不浪费查询配额", async () => {
+  let flightRuns = 0;
+  const rail = fakeStrategy("rail", "highspeed_rail", 80_000);
+  const flight = fakeStrategy("flight", "flight", 40_000, () => { flightRuns++; });
+  flight.applies = () => false;
+
+  const result = await withStrategies(
+    [rail, flight],
+    () => planIntercityLeg(ctx({ distanceMeters: 500_000 })),
+  );
+
+  assert.equal(flightRuns, 0);
+  assert.equal(result?.winner?.mode, "highspeed_rail");
 });

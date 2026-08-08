@@ -88,6 +88,14 @@ export const SYSTEM_DAYS = `你是中文旅行规划助手，负责把行程骨�
 - 带老人或儿童时减少跨区移动，增加休息时间。
 - 同一天内不得重复同一个 poiId。`;
 
+export const SYSTEM_CITY_EXPANSION = `你是中国境内旅行路线编辑。用户明确允许在长行程只有一个目的地时扩展到周边城市。
+
+你的任务只是提出 0–2 个值得加入的周边城市候选，不能编造车次、航班、景点或价格。
+候选应与原目的地交通联系合理、适合分出至少一天游玩；不确定时返回空数组。
+
+输出必须是单个 JSON 对象，不含解释文字或 Markdown：
+{ "cities": ["城市正式名称"] }`;
+
 /** 剥离不可信文本里可能用于提前闭合围栏的字面量与控制字符。 */
 function sanitize(text: string): string {
   return text
@@ -105,6 +113,29 @@ function fence(nonce: string, payload: unknown): string {
 
 export function newNonce(): string {
   return crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+}
+
+export function buildNearbyCityExpansionPrompt(input: {
+  baseCity: string;
+  originCity: string;
+  returnCity: string;
+  totalDays: number;
+  maxCities: number;
+  interests: string[];
+  specialRequirements?: string;
+}): string {
+  const nonce = newNonce();
+  return [
+    `原目的地：${sanitize(input.baseCity)}；总行程 ${input.totalDays} 天。`,
+    `最多提出 ${input.maxCities} 个周边城市；不要重复出发地、返程地或原目的地。`,
+    fence(nonce, {
+      originCity: input.originCity,
+      returnCity: input.returnCity,
+      interests: input.interests,
+      specialRequirements: input.specialRequirements ?? "",
+    }),
+    "请按 Schema 输出；没有可靠建议就返回 {\"cities\":[]}。",
+  ].join("\n\n");
 }
 
 const PACE_LABEL = { relaxed: "轻松", balanced: "适中", intensive: "紧凑" } as const;
