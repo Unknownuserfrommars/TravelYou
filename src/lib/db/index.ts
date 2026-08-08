@@ -125,7 +125,7 @@ function seedCatalog(db: DatabaseSync) {
   plan.run("quick", "快速规划", "deepseek", "deepseek-v4-flash", 0, 100, 1, 0,
     JSON.stringify({ timeoutMs: 90_000, maxTokens: 8000 }), ts);
   plan.run("premium", "精品规划", "deepseek", "deepseek-v4-flash", 1, 500, 1, 1,
-    JSON.stringify({ timeoutMs: 180_000, maxTokens: 16000 }), ts);
+    JSON.stringify({ timeoutMs: 240_000, maxTokens: 32000 }), ts);
 
   // 已存在的库需要跟着迁移：模型 ID 与精品档定价都变了
   db.prepare(

@@ -12,7 +12,8 @@ import type {
  */
 
 // 表一：住宿单价基准（每间夜，分）
-const STAY_RATE: Record<CityTier, Record<BudgetModeT, number>> = {
+/** 住宿单价基准（每间夜，分）。跨城交通的「夕发朝至省一晚」也复用这张表。 */
+export const STAY_RATE: Record<CityTier, Record<BudgetModeT, number>> = {
   t1:      { budget: 18000, balanced: 38000, comfortable: 78000 },
   t1_5:    { budget: 14000, balanced: 30000, comfortable: 62000 },
   t2:      { budget: 11000, balanced: 24000, comfortable: 48000 },

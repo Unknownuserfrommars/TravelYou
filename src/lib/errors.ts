@@ -91,4 +91,5 @@ export const WARNINGS = {
   "W-ROUTE-INFEASIBLE": "城市间交通时间过长，建议删减城市或增加天数",
   "W-PACE-HEAVY": "当日安排较满，带老人或儿童出行建议精简",
   "W-POI-SEED": "景点来自内置离线数据集，非高德实时数据",
+  "W-QUALITY": "质量评审提出的改进建议（仅供参考，不影响行程有效性）",
 } as const;

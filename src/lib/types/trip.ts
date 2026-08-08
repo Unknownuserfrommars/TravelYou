@@ -140,6 +140,21 @@ export const zIntercityLeg = z.object({
   durationMinutes: z.number().int().min(0),
   /** 纯乘坐时长（车次/航班本身），不含两端。仅供展示。 */
   vehicleMinutes: z.number().int().min(0).optional(),
+  /**
+   * 分段明细：邻近机场接驳、中转航班会有多段。
+   * 可选字段——旧行程没有这个键，仍要能解析。
+   */
+  segments: z.array(z.object({
+    kind: z.enum(["rail", "flight", "ground"]),
+    ref: z.string().nullable(),
+    fromName: z.string(),
+    toName: z.string(),
+    departTime: zTime,
+    arriveTime: zTime,
+    durationMinutes: z.number().int().min(0),
+    seatName: z.string().nullable(),
+    note: z.string().nullable(),
+  })).optional(),
   distanceMeters: z.number().int().nullable(),
   occupiesDayIndex: z.number().int().nullable(),
   options: z.array(zPricedOption).max(3),

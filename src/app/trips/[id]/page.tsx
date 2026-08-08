@@ -17,6 +17,9 @@ const TRANSIT_LABEL: Record<string, string> = {
 const INTERCITY_MODE_LABEL: Record<string, string> = {
   highspeed_rail: "高铁", train: "火车", flight: "飞机", bus: "长途汽车", car: "自驾",
 };
+const SEGMENT_LABEL: Record<string, string> = {
+  rail: "铁路", flight: "航班", ground: "地面接驳",
+};
 
 function hoursText(minutes: number): string {
   return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
@@ -182,6 +185,21 @@ export default function TripDetail({ params }: { params: Promise<{ id: string }>
                 {leg.vehicleMinutes && `（${leg.mode === "flight" ? "飞行" : "乘坐"} ${hoursText(leg.vehicleMinutes)}）`}
                 · {SOURCE_LABEL[leg.price.sourceType]}
               </p>
+              {/* 多段路线（邻近机场接驳、中转）展开显示，单段无需重复 */}
+              {leg.segments && leg.segments.length > 1 && (
+                <ol className="mt-2 space-y-1 border-l pl-3 text-xs"
+                  style={{ borderColor: "var(--border)" }}>
+                  {leg.segments.map((seg, i) => (
+                    <li key={`${seg.ref ?? "ground"}-${i}`} className="flex flex-wrap gap-x-2">
+                      <span className="muted">{SEGMENT_LABEL[seg.kind] ?? seg.kind}</span>
+                      {seg.ref && <strong>{seg.ref}</strong>}
+                      <span>{seg.fromName} {seg.departTime} → {seg.toName} {seg.arriveTime}</span>
+                      <span className="muted">{seg.durationMinutes} 分钟</span>
+                      {seg.seatName && <span className="muted">{seg.seatName}</span>}
+                    </li>
+                  ))}
+                </ol>
+              )}
               {leg.options.some((option) => option.providerRef) && (
                 <div className="mt-2 space-y-1">
                   {leg.options.map((option) => (

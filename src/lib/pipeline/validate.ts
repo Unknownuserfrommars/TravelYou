@@ -27,6 +27,11 @@ export interface ValidateContext {
   cityNames: string[];
   /** 含城际交通的日期：活动数量下限放宽，不按节奏判定 */
   travelDayIndexes: Set<number>;
+  /**
+   * 每天的硬性时间窗（车次/航班决定）。
+   * V-DAY-05 平移活动时不得越过它——人还没到就安排不了行程。
+   */
+  dayWindows?: Map<number, { earliestMinutes: number; latestMinutes: number }>;
 }
 
 const PACE_RANGE: Record<Pace, [number, number]> = {
@@ -165,26 +170,40 @@ function fixDay(day: DayPlan, ctx: ValidateContext, violations: Violation[]) {
   day.activities.forEach((a, i) => (a.order = i + 1));
 
   // ── V-DAY-05：整体平移到 07:00–22:00（auto_fix）──
+  //
+  // ★ 车次/航班的时间窗是【硬约束】，07:00–22:00 只是偏好。
+  //   曾经这里为了让活动在 22:00 前结束而整体前移，把活动挪到了
+  //   航班落地之前——note 写着「19:30 到站，活动从 21:30 后开始」，
+  //   实际却排在 21:00。平移的下界必须取硬约束与 07:00 的较大者；
+  //   压不进去就删掉尾部活动，而不是挪到人还没到的时刻。
+  const hardEarliest = ctx.dayWindows?.get(day.dayIndex)?.earliestMinutes;
+  const lowerBound = Math.max(EARLIEST, hardEarliest ?? EARLIEST);
+
   if (day.activities.length) {
     const first = toMinutes(day.activities[0].startTime);
-    if (first < EARLIEST) {
-      const shift = EARLIEST - first;
+    if (first < lowerBound) {
+      const shift = lowerBound - first;
       for (const a of day.activities) a.startTime = toHHmm(toMinutes(a.startTime) + shift);
     }
-    const lastAct = day.activities[day.activities.length - 1];
-    const end = toMinutes(lastAct.startTime) + lastAct.durationMinutes;
+    let lastAct = day.activities[day.activities.length - 1];
+    let end = toMinutes(lastAct.startTime) + lastAct.durationMinutes;
     if (end > LATEST) {
       const shift = end - LATEST;
       const newFirst = toMinutes(day.activities[0].startTime) - shift;
-      if (newFirst >= EARLIEST) {
+      if (newFirst >= lowerBound) {
         for (const a of day.activities) a.startTime = toHHmm(toMinutes(a.startTime) - shift);
       } else {
-        violations.push({
-          rule: "V-DAY-01",
-          action: "model_repair",
-          dayIndex: day.dayIndex,
-          message: `第 ${day.dayIndex} 天安排无法压缩进 07:00–22:00`,
-        });
+        // 前移会撞上硬约束：改为从尾部删活动，直到装得下
+        while (day.activities.length > 0) {
+          lastAct = day.activities[day.activities.length - 1];
+          end = toMinutes(lastAct.startTime) + lastAct.durationMinutes;
+          if (end <= LATEST) break;
+          day.activities.pop();
+        }
+        day.activities.forEach((a, i) => (a.order = i + 1));
+        if (!day.activities.length) {
+          day.notes.unshift("当天交通时间窗过窄，未安排景点。");
+        }
       }
     }
   }
