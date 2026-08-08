@@ -42,6 +42,7 @@ after(() => {
 
 test("前提：当前构建启用了匿名访问", () => {
   assert.equal(AUTH_DISABLED, true, "本用例只在 AUTH_DISABLED 时有意义");
+  assert.equal(ANONYMOUS_CREDIT_FLOOR, 60_000, "内测匿名账户应获得 60,000 Credits");
 });
 
 test("★ 额度耗尽后自动补足，不会永久锁死", () => {

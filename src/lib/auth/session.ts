@@ -137,7 +137,7 @@ function createAnonymousUser(): User {
   const email = newAnonymousEmail();
   run("insert into users (id, email, role, created_at) values (?,?,?,?)", id, email, "user", nowIso());
   ensureAccount(id);
-  // 直接发到补额门槛，避免「刚拿 200、下一个请求就变 600」的跳变
+  // 直接发到补额门槛，避免首次请求后余额再发生跳变。
   grantCredits(id, ANONYMOUS_CREDIT_FLOOR, "访客赠送", `welcome:${id}`);
   return get<User>("select * from users where id = ?", id)!;
 }

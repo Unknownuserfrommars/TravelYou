@@ -19,7 +19,7 @@ pnpm dev
 
 打开 http://localhost:3000 即可使用。烟雾测试期间登录已关闭：**每位访客首次访问自动获得
 一个独立的匿名账户**（额度、行程、账本互不相干，身份靠 session cookie 维系，
-清 cookie 即为新访客），并赠送 600 Credits。恢复邮箱 OTP 登录时，把
+清 cookie 即为新访客），并赠送 60,000 Credits。恢复邮箱 OTP 登录时，把
 `src/lib/auth/config.ts` 的 `AUTH_DISABLED` 改回 `false`。
 
 免登录期间不会授予管理员权限；恢复登录后，`BOOTSTRAP_ADMIN_EMAIL` 指定的邮箱首次登录
@@ -301,7 +301,7 @@ Credits 退回）。现已提到 **32000 tokens / 240 秒**。当前 143 s、13.
 - **每位访客一个独立账户**。首次访问发一个 `guest-<随机>@m48.local` 账户并下发
   session cookie，额度/行程/账本完全隔离；仍然不需要登录，清 cookie 就是新访客。
 - **额度见底自动补足**。`ensureAnonymousAllowance()` 补到
-  `ANONYMOUS_CREDIT_FLOOR`（默认 600），每个冷却窗口最多一次——用
+  `ANONYMOUS_CREDIT_FLOOR`（内测默认 60,000），每个冷却窗口最多一次——用
   `anon_topup:<用户id>:<时间桶>` 作 refId，靠 `grantCredits` 自身的幂等性生效。
   ★ refId 必须带用户 id：账本唯一索引是全局的，只用时间桶会让第二位访客
   命中第一位的 refId 而拿不到补额。
