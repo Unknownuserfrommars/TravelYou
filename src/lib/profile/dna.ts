@@ -54,6 +54,23 @@ export const zFormDefaults = z.object({
   groupType: zGroupType.optional(),
 });
 
+/** 从对话提取的本次行程草稿；所有字段都只是可修改的表单预填值。 */
+export const zTripDraft = z.object({
+  originCity: z.string().max(30).optional(),
+  returnCity: z.string().max(30).optional(),
+  destinations: z.array(z.string().max(30)).min(1).max(10).optional(),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).optional(),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).optional(),
+  budgetYuan: z.number().int().positive().optional(),
+  travelers: z.object({
+    count: z.number().int().min(1).max(20).optional(),
+    adults: z.number().int().min(0).max(20).optional(),
+    children: z.number().int().min(0).max(20).optional(),
+    elderly: z.number().int().min(0).max(20).optional(),
+  }).optional(),
+  specialRequirements: z.string().max(200).optional(),
+});
+
 /**
  * 执念 —— 比「兴趣」更强的东西。
  *
@@ -106,6 +123,7 @@ export const zTravelerDNA = z.object({
   experienced: z.array(zExperiencedItem).default([]),
   constraints: zHardConstraints.default({ avoidModes: [], mustVisit: [], avoidCities: [] }),
   defaults: zFormDefaults.default({}),
+  tripDraft: zTripDraft.default({}),
   /** 一句话总结，展示给用户看「AI 怎么理解我」 */
   summary: z.string().max(300).default(""),
   evidence: z.array(zEvidence).default([]),
@@ -126,6 +144,7 @@ export function emptyDNA(now: string): TravelerDNA {
     experienced: [],
     constraints: { avoidModes: [], mustVisit: [], avoidCities: [] },
     defaults: {},
+    tripDraft: {},
     summary: "",
     evidence: [],
     updatedAt: now,
@@ -142,6 +161,7 @@ export const zDNAPatch = z.object({
   experienced: z.array(z.string().max(80)).optional(),
   constraints: zHardConstraints.partial().optional(),
   defaults: zFormDefaults.optional(),
+  tripDraft: zTripDraft.partial().optional(),
   summary: z.string().max(300).optional(),
   /** ★ 每个改动都要给出用户原话，否则不予采纳 */
   evidence: z.array(z.object({
@@ -169,7 +189,8 @@ export function isDNAEmpty(dna: TravelerDNA): boolean {
     && dna.experienced.length === 0
     && !dna.constraints.avoidModes.length
     && !dna.constraints.mustVisit.length
-    && !dna.defaults.pace && !dna.defaults.budgetMode && !dna.defaults.groupType;
+    && !dna.defaults.pace && !dna.defaults.budgetMode && !dna.defaults.groupType
+    && Object.keys(dna.tripDraft).length === 0;
 }
 
 /** 这个体验是否已经体验过（新鲜度打分用）。 */

@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { use, useCallback, useEffect, useState } from "react";
+import type { MysteryTransportView } from "@/lib/mystery/access";
 
 /**
  * 开盒界面。
@@ -44,10 +44,15 @@ interface BoxView {
 
 interface TripView {
   trip: { id: string; status: string; itineraryId: string };
+  transport: MysteryTransportView;
   boxes: BoxView[];
   openedCount: number;
   totalCount: number;
 }
+
+const INTERCITY_MODE_LABEL: Record<string, string> = {
+  highspeed_rail: "高铁", train: "火车", flight: "飞机", bus: "长途汽车", car: "自驾",
+};
 
 function clock(iso: string): string {
   const d = new Date(iso);
@@ -135,9 +140,9 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
         <p className="muted mt-1 text-sm">
           已开 {view.openedCount} / {view.totalCount} 个盒。
           跨城交通你已经知道（要自己订票），到了之后的一切才是盲的。
-          <Link href={`/trips/${view.trip.itineraryId}`} className="ml-2 underline">
+          <a href="#mystery-transport" className="ml-2 underline">
             交通信息 →
-          </Link>
+          </a>
         </p>
 
         {/* ★ 闭环的可见证据：你的反馈真的改变了后面的盒子 */}
@@ -148,6 +153,41 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
           </div>
         )}
       </div>
+
+      <section id="mystery-transport" className="panel mb-6 p-4">
+        <h2 className="font-medium">需要提前确认的跨城交通</h2>
+        <p className="muted mt-1 text-xs">
+          {view.transport.startDate} → {view.transport.endDate} · {view.transport.cities.join(" → ")}
+        </p>
+        <div className="mt-3 space-y-3">
+          {view.transport.legs.map((leg) => {
+            const option = leg.options[0];
+            return (
+              <div key={leg.legIndex} className="border-t pt-3 text-sm"
+                style={{ borderColor: "var(--border)" }}>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <strong>{leg.fromCity} → {leg.toCity}</strong>
+                  <span>{INTERCITY_MODE_LABEL[leg.mode] ?? leg.mode}</span>
+                </div>
+                <p className="muted mt-1 text-xs">
+                  {leg.departDate}
+                  {option?.providerRef ? ` · ${option.providerRef}` : ""}
+                  {option?.departTime && option?.arriveTime
+                    ? ` · ${option.departTime}–${option.arriveTime}` : ""}
+                  {option?.seatName ? ` · ${option.seatName}` : ""}
+                </p>
+                {option?.bookingUrl && (
+                  <a href={option.bookingUrl} target="_blank" rel="noreferrer"
+                    className="mt-1 inline-block text-xs underline">
+                    前往购票平台确认 →
+                  </a>
+                )}
+              </div>
+            );
+          })}
+          {!view.transport.legs.length && <p className="muted text-sm">本次没有跨城交通。</p>}
+        </div>
+      </section>
 
       {[...byDay.entries()].sort((a, b) => a[0] - b[0]).map(([dayIndex, boxes]) => (
         <section key={dayIndex} className="mb-6">

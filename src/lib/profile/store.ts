@@ -185,6 +185,36 @@ export function mergeDNA(
     record(field, quote);
   }
 
+  // ── 本次行程表单预填 ──
+  const tripDraft = patch.tripDraft;
+  for (const key of [
+    "originCity", "returnCity", "startDate", "endDate", "budgetYuan", "specialRequirements",
+  ] as const) {
+    const value = tripDraft?.[key];
+    if (value === undefined) continue;
+    const field = `tripDraft.${key}`;
+    const quote = accept(field);
+    if (!quote) continue;
+    (next.tripDraft as Record<string, unknown>)[key] = value;
+    record(field, quote);
+  }
+  if (tripDraft?.destinations?.length) {
+    const field = "tripDraft.destinations";
+    const quote = accept(field);
+    if (quote) {
+      next.tripDraft.destinations = [...new Set(tripDraft.destinations)];
+      record(field, quote);
+    }
+  }
+  if (tripDraft?.travelers && Object.keys(tripDraft.travelers).length) {
+    const field = "tripDraft.travelers";
+    const quote = accept(field);
+    if (quote) {
+      next.tripDraft.travelers = { ...next.tripDraft.travelers, ...tripDraft.travelers };
+      record(field, quote);
+    }
+  }
+
   // summary 是对已采纳内容的复述，不单独要求出处；没有任何字段被采纳时也不更新
   if (patch.summary && applied.length) next.summary = patch.summary;
 

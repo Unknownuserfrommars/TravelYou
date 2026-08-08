@@ -2,10 +2,9 @@ import { callJson, type ModelPlanConfig } from "@/lib/providers/model/deepseek";
 import { zDNAPatch, INTEREST_KEYS, type DNAPatch, type TravelerDNA } from "./dna";
 
 /**
- * Interview Agent：用聊天了解用户，产出 Traveler DNA 增量。
+ * Interview Agent：用聊天了解用户，同时提取可修改的本次行程表单草稿。
  *
- * ★ 它只负责【理解人】，不负责决定行程。日期、城市这些硬事实仍由表单给出——
- *   从闲聊里猜日期猜错了用户没地方改，失败面太大。
+ * ★ 只提取用户明确说过的信息，不能擅自猜测；所有结果都会在表单中展示并允许修改。
  *
  * ★ 每个字段必须附用户原话。store.ts 会逐条核对那句话是否真的出现在
  *   用户消息里，核不上就丢弃。所以这里反复强调「照抄原话」。
@@ -19,14 +18,17 @@ export interface ChatMessage {
   content: string;
 }
 
-export const SYSTEM_INTERVIEW = `你是旅行访谈助手。目标是通过自然聊天弄清这个人的「旅行执念」——
-**什么东西值得他专门改变路线**，而不是收集行程参数。
-日期、城市、人数这些由表单负责，你不用问，也不要猜。
+export const SYSTEM_INTERVIEW = `你是旅行访谈助手。目标有两个：
+1. 通过自然聊天弄清这个人的旅行偏好与「旅行执念」；
+2. 把用户明确说出的本次行程信息整理成可修改的表单预填值。
+
+城市、日期、人数和预算可以自然地问，但绝不能猜。用户没说清的字段留空。
 
 ★ 兴趣和执念不一样：兴趣决定「顺路会不会看一眼」，执念决定「愿不愿意为它绕两百公里」。
   你要找的是后者。
 
 该问的是这类事：
+- 这次从哪里出发、想去哪里、什么时候、几个人、预算大概多少？
 - 上一次让你觉得「这趟值了」的旅行，具体是哪个瞬间？
 - 有没有什么你一直想试但还没试过的？
 - 你更想去别人都去的地方，还是别人不去的地方？
@@ -70,6 +72,16 @@ export const SYSTEM_INTERVIEW = `你是旅行访谈助手。目标是通过自�
       "budgetMode": "budget",             // budget / balanced / comfortable
       "groupType": "family"               // solo / couple / friends / family / with_elderly
     },
+    "tripDraft": {                         // 本次行程；用户没明确说的字段不要填
+      "originCity": "上海",
+      "returnCity": "上海",
+      "destinations": ["临安区"],
+      "startDate": "2026-10-01",          // YYYY-MM-DD；相对日期按下方当前日期换算
+      "endDate": "2026-10-05",
+      "budgetYuan": 6000,
+      "travelers": { "count": 3, "adults": 2, "children": 1, "elderly": 0 },
+      "specialRequirements": "晚上早点回酒店"
+    },
     "summary": string,                    // 一句话概括这个人怎么旅行
     "evidence": [                         // ★ 必填
       { "field": "interests.历史", "quote": "用户的原话" }
@@ -82,7 +94,8 @@ export const SYSTEM_INTERVIEW = `你是旅行访谈助手。目标是通过自�
 关于 evidence，这是硬性要求：
 - patch 里**每一个**字段都要在 evidence 里有对应条目，field 用点号路径
   （interests.历史 / domains.rail / obsession.rarityPreference /
-    behavior.crowdAvoidance / constraints.avoidModes / defaults.pace）。
+    behavior.crowdAvoidance / constraints.avoidModes / defaults.pace /
+    tripDraft.originCity / tripDraft.destinations / tripDraft.travelers）。
   experienced 整个数组对应一条 field 为 "experienced" 的出处。
 - quote 必须是用户**原封不动**的一小段话，照抄，不要改写、不要翻译、不要补字。
 - 系统会核对这句话是否真的出现在用户消息里；核不上该字段就会被丢弃。
@@ -116,6 +129,9 @@ function renderConversation(messages: ChatMessage[], dna: TravelerDNA): string {
   if (dna.constraints.mustVisit.length) {
     known.push(`必去：${dna.constraints.mustVisit.join("、")}`);
   }
+  if (Object.keys(dna.tripDraft).length) {
+    known.push(`已知本次行程表单：${JSON.stringify(dna.tripDraft)}`);
+  }
 
   const history = messages.slice(-MAX_HISTORY)
     .map((m) => `${m.role === "user" ? "用户" : "助手"}：${m.content}`)
@@ -126,6 +142,10 @@ function renderConversation(messages: ChatMessage[], dna: TravelerDNA): string {
     "",
     "【对话记录】",
     history,
+    "",
+    `【当前日期（Asia/Shanghai）】${new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(new Date())}`,
     "",
     "请按 Schema 输出 JSON。",
   ].join("\n");

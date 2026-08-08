@@ -26,12 +26,12 @@ export default function TripsPage() {
         <EmptyBlock
           title="还没有生成过行程"
           hint="填一次出行需求就能生成第一份可执行的多城行程。"
-          action={<Link href="/" className="btn btn-primary inline-block">去规划</Link>}
+          action={<Link href="/dashboard" className="btn btn-primary inline-block">去规划</Link>}
         />
       )}
 
       {!loading && !error && data?.itineraries.map((r) => (
-        <Link key={r.id} href={`/trips/${r.id}`} className="panel block p-4 hover:opacity-80">
+        <Link key={r.id} href={`/dashboard/trips/${r.id}`} className="panel block p-4 hover:opacity-80">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <strong>{r.title}</strong>
             <span className="muted text-xs">{new Date(r.createdAt).toLocaleString("zh-CN")}</span>

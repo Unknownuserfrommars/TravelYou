@@ -32,7 +32,7 @@ export default function RedeemPage() {
       <div className="panel space-y-4 p-5">
         <div>
           <label className="label">兑换码</label>
-          <input className="field font-mono" value={code} placeholder="M48-XXXX-XXXX-XXXX"
+          <input className="field font-mono" value={code} placeholder="LYN-XXXX-XXXX-XXXX"
             onChange={(e) => setCode(e.target.value.toUpperCase())} />
         </div>
         {error && <p className="text-sm text-red-500">{error}</p>}

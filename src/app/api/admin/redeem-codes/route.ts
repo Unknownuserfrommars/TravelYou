@@ -7,7 +7,7 @@ const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 去掉易混字符 I/O/0
 function makeCode(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(12));
   const body = Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join("");
-  return `M48-${body.slice(0, 4)}-${body.slice(4, 8)}-${body.slice(8, 12)}`;
+  return `LYN-${body.slice(0, 4)}-${body.slice(4, 8)}-${body.slice(8, 12)}`;
 }
 
 export async function GET() {

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { CityCombobox } from "@/components/CityCombobox";
 import { InfoHint } from "@/components/InfoHint";
+import { formatDuration } from "@/lib/time";
 
 /**
  * 体验发现。
@@ -55,12 +56,6 @@ function windowText(w: ExperienceWindow): string {
     case "ending": return `${w.endsAt} 之后就没有了`;
     default: return "随时";
   }
-}
-
-function duration(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return h ? `${h} 小时${m ? ` ${m} 分` : ""}` : `${m} 分钟`;
 }
 
 export default function DiscoverPage() {
@@ -181,7 +176,7 @@ export default function DiscoverPage() {
       {searched && !busy && items.length === 0 && (
         <p className="muted mt-6 text-sm">
           这条线上暂时没有能推荐的体验。换几个城市试试，
-          或者先去<Link href="/profile" className="underline">旅行画像</Link>聊两句，
+          或者先去<Link href="/dashboard/profile" className="underline">旅行画像</Link>聊两句，
           我们会更懂你想要什么。
         </p>
       )}
@@ -192,7 +187,7 @@ export default function DiscoverPage() {
         <div className="panel mt-6 p-3 text-sm">
           现在只能按「稀不稀缺」推荐 —— 我们还不知道你对什么有执念，
           所以说不出「为什么是你」。
-          去<Link href="/profile" className="underline">聊两句</Link>，
+          去<Link href="/dashboard/profile" className="underline">聊两句</Link>，
           这一页会完全不一样。
         </div>
       )}
@@ -230,7 +225,7 @@ export default function DiscoverPage() {
               {/* ★ 代价与推荐同屏。没有这块，心动标注就是废的 */}
               <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
                 <span><span className="muted">路线偏移：</span>{item.cost.detourKm} 公里</span>
-                <span><span className="muted">增加时间：</span>{duration(item.cost.extraMinutes)}</span>
+                <span><span className="muted">增加时间：</span>{formatDuration(item.cost.extraMinutes)}</span>
                 <span><span className="muted">增加花费：</span>¥{item.cost.extraYuan}</span>
                 <span>
                   <span className="muted">你的历史：</span>
@@ -295,7 +290,7 @@ export default function DiscoverPage() {
       {excitedCount > 0 && (
         <div className="panel sticky bottom-4 mt-6 flex flex-wrap items-center gap-3 p-4">
           <span className="text-sm">已选 <strong>{excitedCount}</strong> 个想去的体验。</span>
-          <Link href="/" className="btn btn-primary">用它们排一条路线 →</Link>
+          <Link href="/dashboard" className="btn btn-primary">用它们排一条路线 →</Link>
           <span className="muted text-xs">路线是最后一步，先确定想要什么</span>
         </div>
       )}

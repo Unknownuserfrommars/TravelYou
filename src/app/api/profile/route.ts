@@ -16,6 +16,7 @@ export async function GET() {
         pace: dna.defaults.pace ?? null,
         budgetMode: dna.defaults.budgetMode ?? null,
         groupType: dna.defaults.groupType ?? null,
+        ...dna.tripDraft,
         // ★ 硬约束不是表单字段，但生成时会真的生效。
         //   不告诉用户的话，他会对着一趟 40 小时的火车百思不得其解。
         avoidModes: dna.constraints.avoidModes,

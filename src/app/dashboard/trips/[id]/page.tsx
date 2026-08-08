@@ -44,6 +44,11 @@ export default function TripDetail({ params }: { params: Promise<{ id: string }>
       .then(async (r) => {
         const d = await r.json();
         if (!r.ok) throw new Error(d.error?.message ?? "加载失败");
+        if (d.mysteryMode && d.mysteryTripId) {
+          window.location.replace(`/dashboard/mystery/${d.mysteryTripId}`);
+          return;
+        }
+        if (!d.plan) throw new Error("行程数据不完整");
         setPlan(d.plan);
       })
       .catch((e) => setError((e as Error).message));
@@ -63,7 +68,7 @@ export default function TripDetail({ params }: { params: Promise<{ id: string }>
       });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error?.message ?? "创建盲盒失败");
-      window.location.href = `/mystery/${d.tripId}`;
+      window.location.href = `/dashboard/mystery/${d.tripId}`;
     } catch (e) {
       setError((e as Error).message);
     } finally {

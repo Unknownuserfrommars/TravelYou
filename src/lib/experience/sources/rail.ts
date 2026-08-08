@@ -1,5 +1,5 @@
 import { searchDirectTrains, type DirectTrain } from "@/lib/providers/train/12306";
-import { crossesMidnight } from "@/lib/time";
+import { crossesMidnight, formatDuration } from "@/lib/time";
 import { haversine } from "@/lib/geo";
 import { finalize, type ExperienceDraft } from "../value";
 import { nearbyCitiesOf } from "../destinations";
@@ -167,7 +167,7 @@ export const railSource: ExperienceSource = {
           id: `rail:${train.trainNumber}:${from.name}-${to.name}`,
           domain: "rail",
           title: `${train.trainNumber} ${from.name}→${to.name}`
-            + `：${category}，${hours.toFixed(1)} 小时`
+            + `：${category}，${formatDuration(train.durationMinutes)}`
             + (overnight && sleepers.length ? "，夕发朝至" : ""),
           modality: sleepers.length ? sleepers.join(" / ") : "坐席",
           // 车次每天都开，没有季节窗口。★ 拿不到就是 always，不编。
@@ -177,7 +177,7 @@ export const railSource: ExperienceSource = {
             车型: category,
             出发: train.departTime,
             到达: train.arriveTime,
-            历时小时: Number(hours.toFixed(1)),
+            历时分钟: train.durationMinutes,
             直线里程公里: Math.round(distanceMeters / 1000),
             等效时速: Math.round(speed),
             ...(sleepers.length ? { 卧铺席别: sleepers.join("/") } : {}),

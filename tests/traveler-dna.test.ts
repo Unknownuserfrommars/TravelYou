@@ -115,6 +115,40 @@ test("同一字段再次提到时以最新一次为准，出处一并更新", ()
   assert.equal(ev[0].quote, "其实我最想看的是雪山");
 });
 
+test("对话中的本次行程信息会成为表单预填，且每项都需要原话出处", () => {
+  const said = ["我从上海出发，国庆去杭州临安，一家三口，预算六千"];
+  const result = mergeDNA(emptyDNA(NOW), patch({
+    defaults: { groupType: "family" },
+    tripDraft: {
+      originCity: "上海",
+      destinations: ["临安区"],
+      startDate: "2026-10-01",
+      budgetYuan: 6000,
+      travelers: { count: 3, adults: 2, children: 1, elderly: 0 },
+      returnCity: "北京",
+    },
+    evidence: [
+      { field: "defaults.groupType", quote: "一家三口" },
+      { field: "tripDraft.originCity", quote: "从上海出发" },
+      { field: "tripDraft.destinations", quote: "去杭州临安" },
+      { field: "tripDraft.startDate", quote: "国庆" },
+      { field: "tripDraft.budgetYuan", quote: "预算六千" },
+      { field: "tripDraft.travelers", quote: "一家三口" },
+      { field: "tripDraft.returnCity", quote: "从北京返回" },
+    ],
+  }), said);
+
+  assert.equal(result.dna.defaults.groupType, "family");
+  assert.equal(result.dna.tripDraft.originCity, "上海");
+  assert.deepEqual(result.dna.tripDraft.destinations, ["临安区"]);
+  assert.equal(result.dna.tripDraft.startDate, "2026-10-01");
+  assert.equal(result.dna.tripDraft.budgetYuan, 6000);
+  assert.deepEqual(result.dna.tripDraft.travelers, {
+    count: 3, adults: 2, children: 1, elderly: 0,
+  });
+  assert.equal(result.dna.tripDraft.returnCity, undefined, "没有原话的信息不能自动填入");
+});
+
 test("出处列表有上限，不会随对话无限膨胀", () => {
   let dna = emptyDNA(NOW);
   for (let i = 0; i < 60; i++) {
@@ -149,6 +183,11 @@ test("isDNAEmpty 只在真的什么都没有时为真", () => {
     evidence: [{ field: "constraints.avoidModes", quote: "我不坐飞机" }],
   }), ["我不坐飞机"]).dna;
   assert.equal(isDNAEmpty(withConstraint), false);
+  const withTripDraft = mergeDNA(emptyDNA(NOW), patch({
+    tripDraft: { destinations: ["杭州"] },
+    evidence: [{ field: "tripDraft.destinations", quote: "这次去杭州" }],
+  }), ["这次去杭州"]).dna;
+  assert.equal(isDNAEmpty(withTripDraft), false);
 });
 
 test("updatedAt 随合并推进", () => {

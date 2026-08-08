@@ -11,6 +11,16 @@
 
 export const MINUTES_PER_DAY = 24 * 60;
 
+/** 时长分钟数 → “X小时X分钟”；不足一小时只显示分钟。 */
+export function formatDuration(minutes: number): string {
+  const rounded = Math.round(minutes);
+  const hours = Math.floor(rounded / 60);
+  const remainingMinutes = rounded % 60;
+  return hours > 0
+    ? `${hours}小时${remainingMinutes}分钟`
+    : `${remainingMinutes}分钟`;
+}
+
 /** "HH:mm" → 当天内的分钟数（0..1439）。 */
 export function clockMinutes(hhmm: string): number {
   const [hours, minutes] = hhmm.split(":").map(Number);

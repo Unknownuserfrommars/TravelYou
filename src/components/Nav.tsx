@@ -16,6 +16,7 @@ export function Nav() {
   const router = useRouter();
 
   useEffect(() => {
+    if (!pathname.startsWith("/dashboard")) return;
     fetch("/api/me")
       .then((r) => r.json())
       .then(setMe)
@@ -25,24 +26,29 @@ export function Nav() {
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
     setMe({ user: null });
-    router.push("/login");
+    router.push("/signin");
     router.refresh();
   }
 
   const links = [
-    { href: "/", label: "规划" },
-    { href: "/discover", label: "发现体验" },
-    { href: "/profile", label: "旅行画像" },
-    { href: "/trips", label: "我的行程" },
-    { href: "/account/credits", label: "Credits" },
-    { href: "/redeem", label: "兑换" },
+    { href: "/dashboard", label: "规划" },
+    // 盲盒是主打的 Demo 模式，放在第二位
+    { href: "/dashboard/mystery", label: "🎁 盲盒" },
+    { href: "/dashboard/discover", label: "发现体验" },
+    { href: "/dashboard/profile", label: "旅行画像" },
+    { href: "/dashboard/trips", label: "我的行程" },
+    { href: "/dashboard/credits", label: "Credits" },
+    { href: "/dashboard/redeem", label: "兑换" },
   ];
+
+  // ★ 不再需要按路径自我屏蔽 —— Nav 现在只挂在 dashboard/layout.tsx 里，
+  //   落地页与登录页各用自己的顶栏。
 
   return (
     <header className="no-print border-b" style={{ borderColor: "var(--border)" }}>
       <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3">
-        <Link href="/" className="text-base font-semibold tracking-tight">
-          M48
+        <Link href="/dashboard" className="text-base font-semibold tracking-tight">
+          路由你
         </Link>
         <nav className="flex flex-1 flex-wrap items-center gap-4 text-sm">
           {links.map((l) => (
@@ -55,7 +61,7 @@ export function Nav() {
             </Link>
           ))}
           {me?.user?.role === "admin" && (
-            <Link href="/admin" className={pathname === "/admin" ? "font-medium" : "muted hover:underline"}>
+            <Link href="/dashboard/admin" className={pathname === "/dashboard/admin" ? "font-medium" : "muted hover:underline"}>
               管理
             </Link>
           )}
@@ -83,7 +89,7 @@ export function Nav() {
             </button>
           </div>
         ) : (
-          <Link href="/login" className="btn btn-primary">
+          <Link href="/signin" className="btn btn-primary">
             登录
           </Link>
         )}

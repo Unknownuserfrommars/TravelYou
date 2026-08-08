@@ -1,6 +1,7 @@
 import { get, run } from "@/lib/db";
 import { requireUser } from "@/lib/auth/session";
 import { AppError, errorResponse } from "@/lib/errors";
+import { activeMysteryTripId } from "@/lib/mystery/access";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
@@ -11,6 +12,16 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       id,
     );
     if (!row || row.user_id !== user.id) throw new AppError("E-NOTFOUND");
+
+    const mysteryTripId = activeMysteryTripId(user.id, id);
+    if (mysteryTripId) {
+      return Response.json({
+        id,
+        mysteryMode: true,
+        mysteryTripId,
+        createdAt: row.created_at,
+      });
+    }
 
     return Response.json({
       id,

@@ -200,6 +200,33 @@ export function findCity(value: string): CityOption | undefined {
     || city.aliases.some((alias) => alias.toLowerCase() === query));
 }
 
+/**
+ * 目的地选择器的第一级行政区。
+ *
+ * 县级市已经包含在所属地级行政区的 areas 中，不应同时出现在第一级菜单。
+ * 省直辖县级行政区没有可用的地级父节点，只能作为行政区划特例保留在一级。
+ */
+export const ADMINISTRATIVE_CITY_OPTIONS = CITY_OPTIONS.filter(
+  (city) => city.level !== "county_city",
+);
+
+/** 按第一级行政区或其下属县级行政区精确解析输入。 */
+export function findAdministrativeCity(value: string): CityOption | undefined {
+  const query = value.trim().toLowerCase();
+  if (!query) return undefined;
+  const exact = ADMINISTRATIVE_CITY_OPTIONS.find((city) =>
+    city.name.toLowerCase() === query
+    || city.officialName.toLowerCase() === query
+    || city.aliases.some((alias) => alias.toLowerCase() === query));
+  if (exact) return exact;
+
+  for (const city of ADMINISTRATIVE_CITY_OPTIONS) {
+    const matchedArea = city.areas.find((candidate) => candidate.name.toLowerCase() === query);
+    if (matchedArea) return { ...city, matchedArea };
+  }
+  return undefined;
+}
+
 function textScore(value: string, query: string): number {
   const lower = value.toLowerCase();
   if (lower === query) return 100;
@@ -208,13 +235,17 @@ function textScore(value: string, query: string): number {
   return -1;
 }
 
-/** 按正式名称、常用简称、常用拼音和下属区县模糊匹配。 */
-export function searchCities(query: string, limit = 12, includeAreaMatches = true): CityOption[] {
+function searchCityOptions(
+  options: CityOption[],
+  query: string,
+  limit: number,
+  includeAreaMatches: boolean,
+): CityOption[] {
   const q = query.trim().toLowerCase();
-  if (!q) return CITY_OPTIONS.slice(0, limit);
+  if (!q) return options.slice(0, limit);
 
   const scored: { city: CityOption; score: number }[] = [];
-  for (const city of CITY_OPTIONS) {
+  for (const city of options) {
     let score = Math.max(
       ...[city.name, city.officialName, city.provinceName, ...city.aliases]
         .map((value) => textScore(value, q)),
@@ -236,6 +267,20 @@ export function searchCities(query: string, limit = 12, includeAreaMatches = tru
     b.score - a.score
     || a.city.officialName.localeCompare(b.city.officialName, "zh-CN"));
   return scored.slice(0, limit).map(({ city }) => city);
+}
+
+/** 按正式名称、常用简称、常用拼音和下属区县模糊匹配。 */
+export function searchCities(query: string, limit = 12, includeAreaMatches = true): CityOption[] {
+  return searchCityOptions(CITY_OPTIONS, query, limit, includeAreaMatches);
+}
+
+/** 目的地一级菜单只返回地级行政区（以及无地级父节点的行政区划特例）。 */
+export function searchAdministrativeCities(
+  query: string,
+  limit = 12,
+  includeAreaMatches = true,
+): CityOption[] {
+  return searchCityOptions(ADMINISTRATIVE_CITY_OPTIONS, query, limit, includeAreaMatches);
 }
 
 export function geocodeScope(cityCode: string | undefined, areaName: string): string {

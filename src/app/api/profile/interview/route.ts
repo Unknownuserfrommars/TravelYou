@@ -57,6 +57,7 @@ export async function POST(req: Request) {
         pace: merged.dna.defaults.pace ?? null,
         budgetMode: merged.dna.defaults.budgetMode ?? null,
         groupType: merged.dna.defaults.groupType ?? null,
+        ...merged.dna.tripDraft,
       },
     });
   } catch (err) {

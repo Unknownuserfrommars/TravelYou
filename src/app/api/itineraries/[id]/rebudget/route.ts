@@ -3,6 +3,7 @@ import { requireUser } from "@/lib/auth/session";
 import { AppError, errorResponse } from "@/lib/errors";
 import { rebudget } from "@/lib/pipeline/rebudget";
 import { zBudgetMode, type TripPlan } from "@/lib/types/trip";
+import { activeMysteryTripId } from "@/lib/mystery/access";
 
 /**
  * 免费切换预算档位（规格书 §8.3）。
@@ -22,6 +23,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       id,
     );
     if (!row || row.user_id !== user.id) throw new AppError("E-NOTFOUND");
+    if (activeMysteryTripId(user.id, id)) {
+      throw new AppError("E-INPUT-006", "盲盒进行中，不能从普通行程接口改预算");
+    }
 
     const updated = rebudget(JSON.parse(row.trip_plan) as TripPlan, parsed.data);
     run(

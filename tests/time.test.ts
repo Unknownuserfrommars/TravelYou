@@ -2,8 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   MINUTES_PER_DAY, absoluteMinutes, activityWindow, arrivalDayOffset,
-  clockMinutes, crossesMidnight, formatClock, shiftClock, windowMinutes,
+  clockMinutes, crossesMidnight, formatClock, formatDuration, shiftClock, windowMinutes,
 } from "@/lib/time";
+
+test("formatDuration 按小时和分钟显示时长", () => {
+  assert.equal(formatDuration(51), "51分钟");
+  assert.equal(formatDuration(60), "1小时0分钟");
+  assert.equal(formatDuration(1126), "18小时46分钟");
+});
 
 test("clockMinutes / formatClock 往返一致", () => {
   for (const t of ["00:00", "07:05", "12:30", "19:30", "23:59"]) {

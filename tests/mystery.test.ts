@@ -5,6 +5,7 @@ import { buildSchedule } from "@/lib/mystery/schedule";
 import { findLeak, renderTeaser, safeTeaser } from "@/lib/mystery/teaser";
 import { pickFallback, type FallbackCandidate } from "@/lib/mystery/fallback";
 import { decodeRef, encodeRef } from "@/lib/mystery/types";
+import { projectMysteryTransport } from "@/lib/mystery/access";
 import { emptyDNA, type TravelerDNA } from "@/lib/profile/dna";
 import type { TripPlan } from "@/lib/types/trip";
 
@@ -87,6 +88,25 @@ test("锁着的盒即使行程里有内容也不会泄出去", () => {
   assert.equal(JSON.stringify(view).includes("绝密景点"), false);
 });
 
+test("★★ 普通行程入口只能给盲盒暴露跨城交通，不能带出活动", () => {
+  const plan = {
+    summary: {
+      title: "杭州盲盒", startDate: "2026-09-01", endDate: "2026-09-02", totalDays: 2,
+    },
+    citySegments: [{ cityName: "杭州" }],
+    intercityLegs: [{
+      legIndex: 0, fromCity: "上海", toCity: "杭州", departDate: "2026-09-01",
+      mode: "highspeed_rail", durationMinutes: 90, options: [],
+    }],
+    days: [day(1, [activity({ name: "绝密景点", address: "秘密路 88 号" })])],
+  } as unknown as TripPlan;
+
+  const safe = JSON.stringify(projectMysteryTransport(plan));
+  assert.ok(safe.includes("上海") && safe.includes("杭州"), "订票所需城市必须保留");
+  assert.equal(safe.includes("绝密景点"), false);
+  assert.equal(safe.includes("秘密路 88 号"), false);
+});
+
 // ── ② teaser 不泄底 ──
 
 test("★ 泄漏检查抓得住地点名", () => {
@@ -108,6 +128,7 @@ test("★ 模板生成的 teaser 天然不含地点标识", () => {
   // 但要真的有用：给了时间和准备提示
   assert.ok(teaser.includes("06:30"));
   assert.ok(teaser.length > 8);
+  assert.equal(teaser.includes("今天"), false, "列表里会提前几天看到，不能写死「今天」");
 });
 
 test("★ 万一泄底，退回兜底文案而不是照发", () => {

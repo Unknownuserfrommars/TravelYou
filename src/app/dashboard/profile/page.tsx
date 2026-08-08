@@ -24,6 +24,12 @@ interface DNA {
   experienced: { ref: string; at: string }[];
   constraints: { avoidModes: string[]; mustVisit: string[]; avoidCities: string[] };
   defaults: { pace?: string; budgetMode?: string; groupType?: string };
+  tripDraft: {
+    originCity?: string; returnCity?: string; destinations?: string[];
+    startDate?: string; endDate?: string; budgetYuan?: number;
+    travelers?: { count?: number; adults?: number; children?: number; elderly?: number };
+    specialRequirements?: string;
+  };
   summary: string;
   evidence: { field: string; quote: string; at: string }[];
   updatedAt: string;
@@ -54,6 +60,14 @@ const FIELD_LABEL: Record<string, string> = {
   "defaults.pace": "节奏",
   "defaults.budgetMode": "预算档",
   "defaults.groupType": "同行类型",
+  "tripDraft.originCity": "出发地",
+  "tripDraft.returnCity": "返程地",
+  "tripDraft.destinations": "目的地",
+  "tripDraft.startDate": "出发日期",
+  "tripDraft.endDate": "结束日期",
+  "tripDraft.budgetYuan": "预算",
+  "tripDraft.travelers": "同行人数",
+  "tripDraft.specialRequirements": "特殊要求",
   "behavior.crowdAvoidance": "避开人多",
   "behavior.transferTolerance": "换乘容忍度",
   "behavior.comfortNeed": "舒适需求",
@@ -70,8 +84,8 @@ function fieldLabel(field: string): string {
   return field;
 }
 
-const OPENING = "你好，我是 M48 的旅行顾问。先不聊具体去哪、哪天走 —— "
-  + "想先了解一下你是个什么样的旅行者：上一次让你觉得「这趟值了」的旅行，是什么样的？";
+const OPENING = "你好，我是路由你的旅行顾问。告诉我这次大概从哪里出发、想去哪、什么时候、几个人，"
+  + "以及你最在意什么。已经确定多少就说多少，我会自动填进规划表。";
 
 export default function ProfilePage() {
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -149,6 +163,7 @@ export default function ProfilePage() {
     || dna.constraints.avoidModes.length > 0
     || dna.constraints.mustVisit.length > 0
     || dna.defaults.pace || dna.defaults.budgetMode || dna.defaults.groupType
+    || Object.keys(dna.tripDraft ?? {}).length > 0
   );
 
   return (
@@ -162,7 +177,7 @@ export default function ProfilePage() {
           } />
         </h1>
         <p className="muted mt-1 text-sm">
-          这里不问日期和城市（那些在规划表单里填更准），只聊你是个什么样的旅行者。访谈不消耗 Credits。
+          说过的目的地、日期、人数、预算和偏好会自动填入规划表，之后仍可修改。访谈不消耗 Credits。
         </p>
       </div>
 
@@ -174,9 +189,9 @@ export default function ProfilePage() {
             style={{ borderColor: "var(--border)", minHeight: "22rem", maxHeight: "60vh" }}
           >
             {messages.map((m, i) => (
-              <div key={i} className={m.role === "user" ? "text-right" : ""}>
+              <div key={i} className={m.role === "user" ? "text-right" : "text-left"}>
                 <div
-                  className="inline-block max-w-[85%] whitespace-pre-wrap rounded px-3 py-2 text-sm"
+                  className="inline-block max-w-[85%] whitespace-pre-wrap rounded px-3 py-2 text-left text-sm"
                   style={m.role === "user"
                     ? { background: "var(--accent, #2563eb)", color: "#fff" }
                     : { background: "var(--surface-2, rgba(127,127,127,.12))" }}
@@ -229,7 +244,7 @@ export default function ProfilePage() {
 
           {done && (
             <p className="mt-3 text-sm">
-              画像已经够用了。<Link href="/" className="underline">去规划行程 →</Link>
+              画像已经够用了。<Link href="/dashboard" className="underline">去规划行程 →</Link>
             </p>
           )}
         </section>
@@ -344,6 +359,27 @@ export default function ProfilePage() {
                         dna!.defaults.groupType && `同行 ${GROUP_LABEL[dna!.defaults.groupType] ?? dna!.defaults.groupType}`,
                       ].filter(Boolean).join("・")}
                     </p>
+                  </div>
+                )}
+
+                {Object.keys(dna!.tripDraft ?? {}).length > 0 && (
+                  <div>
+                    <p className="muted text-xs">本次行程预填</p>
+                    <ul className="mt-1 space-y-1">
+                      {dna!.tripDraft.originCity && <li>出发：{dna!.tripDraft.originCity}</li>}
+                      {dna!.tripDraft.returnCity && <li>返程：{dna!.tripDraft.returnCity}</li>}
+                      {dna!.tripDraft.destinations?.length
+                        ? <li>目的地：{dna!.tripDraft.destinations.join("、")}</li> : null}
+                      {(dna!.tripDraft.startDate || dna!.tripDraft.endDate) && (
+                        <li>日期：{dna!.tripDraft.startDate ?? "待定"} 至 {dna!.tripDraft.endDate ?? "待定"}</li>
+                      )}
+                      {dna!.tripDraft.travelers?.count != null
+                        && <li>人数：{dna!.tripDraft.travelers.count} 人</li>}
+                      {dna!.tripDraft.budgetYuan != null
+                        && <li>预算：¥{dna!.tripDraft.budgetYuan}</li>}
+                      {dna!.tripDraft.specialRequirements
+                        && <li>特殊要求：{dna!.tripDraft.specialRequirements}</li>}
+                    </ul>
                   </div>
                 )}
               </div>

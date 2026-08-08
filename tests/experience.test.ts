@@ -127,7 +127,7 @@ test("即将消失的东西时间稀缺度更高", () => {
 test("★ 同一体验对反差人群的 Fit 必须分开（计划门槛 > 50 分）", () => {
   const sleeper = finalize(draft({
     id: "rail:1461", domain: "rail", anchors: [BEIJING, SHANGHAI],
-    facts: { 历时小时: 18.8 },
+    facts: { 历时分钟: 1128 },
     valueSignals: { frequency: { seen: 1, total: 54 }, uniqueness: 0.87 },
   }));
 

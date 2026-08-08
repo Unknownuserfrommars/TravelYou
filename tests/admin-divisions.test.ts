@@ -5,7 +5,9 @@ import {
   ADMIN_DIVISION_STATS,
   CITY_OPTIONS,
   MAINLAND_COUNTY_CODES,
+  findAdministrativeCity,
   findCity,
+  searchAdministrativeCities,
   searchCities,
 } from "@/lib/cities";
 
@@ -43,6 +45,17 @@ test("搜索区县会返回上级城市并预选命中的区县", () => {
 
   const cityOnly = searchCities("东城区", 5, false);
   assert.ok(cityOnly.every((city) => !city.matchedArea));
+});
+
+test("目的地一级菜单显示地级行政区，县级行政区归入第二级", () => {
+  assert.ok(searchAdministrativeCities("").every((city) => city.level !== "county_city"));
+  const yiwu = findAdministrativeCity("义乌市");
+  assert.equal(yiwu?.officialName, "金华市");
+  assert.equal(yiwu?.matchedArea?.name, "义乌市");
+
+  const searched = searchAdministrativeCities("临安区", 5, true)[0];
+  assert.equal(searched.officialName, "杭州市");
+  assert.equal(searched.matchedArea?.name, "临安区");
 });
 
 test("港澳台地方单位按各自官方口径补齐", () => {

@@ -38,7 +38,7 @@ export default function CreditsPage() {
       </div>
 
       <div className="panel p-4 text-sm">
-        暂未开放在线购买。可通过<Link href="/redeem" className="underline mx-1">兑换码</Link>
+        暂未开放在线购买。可通过<Link href="/dashboard/redeem" className="underline mx-1">兑换码</Link>
         补充额度；额度用尽时系统也会自动补足，不会卡住体验。
       </div>
 

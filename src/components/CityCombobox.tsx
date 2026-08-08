@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { findCity, searchCities, type CityOption } from "@/lib/cities";
+import {
+  findAdministrativeCity, findCity, searchAdministrativeCities, searchCities, type CityOption,
+} from "@/lib/cities";
 
 /**
  * 基于官方行政区划快照的可搜索城市选择框。
@@ -14,6 +16,7 @@ export function CityCombobox({
   ariaLabel,
   allowEmpty = false,
   includeAreaMatches = false,
+  administrativeHierarchy = false,
 }: {
   value: string;
   onChange: (next: string, selected?: CityOption) => void;
@@ -21,6 +24,8 @@ export function CityCombobox({
   ariaLabel?: string;
   allowEmpty?: boolean;
   includeAreaMatches?: boolean;
+  /** 目的地模式：一级只列地级行政区，县级行政区通过二级菜单选择。 */
+  administrativeHierarchy?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState(value);
@@ -31,8 +36,10 @@ export function CityCombobox({
   useEffect(() => { setQuery(value); }, [value]);
 
   const matches = useMemo<CityOption[]>(
-    () => searchCities(open ? query : value, 15, includeAreaMatches),
-    [query, value, open, includeAreaMatches],
+    () => administrativeHierarchy
+      ? searchAdministrativeCities(open ? query : value, 15, includeAreaMatches)
+      : searchCities(open ? query : value, 15, includeAreaMatches),
+    [query, value, open, includeAreaMatches, administrativeHierarchy],
   );
 
   useEffect(() => {
@@ -61,7 +68,9 @@ export function CityCombobox({
       setOpen(false);
       return;
     }
-    const exact = findCity(trimmed);
+    const exact = administrativeHierarchy
+      ? findAdministrativeCity(trimmed)
+      : findCity(trimmed);
     if (exact) commit(exact);
     else setQuery(value);
   }

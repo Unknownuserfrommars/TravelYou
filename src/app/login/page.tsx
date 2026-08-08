@@ -15,14 +15,24 @@ export default function LoginPage() {
 
   if (AUTH_DISABLED) {
     return (
-      <div className="panel mx-auto max-w-sm p-6 text-center">
-        <h1 className="text-xl font-semibold">当前无需登录</h1>
-        <p className="muted my-4 text-sm">
-          烟雾测试期间无需登录：每位访客自动获得一个独立的匿名账户，
-          额度与行程互不相干。清除浏览器 cookie 即为新访客。
-        </p>
-        <Link href="/" className="btn btn-primary inline-block">开始规划</Link>
-      </div>
+      <main className="auth-placeholder-page">
+        <Link href="/" className="auth-back">← 返回首页</Link>
+        <section className="auth-placeholder-card">
+          <div className="auth-placeholder-mark">路</div>
+          <p className="landing-kicker"><span /> LOCAL PREVIEW ACCESS</p>
+          <h1>欢迎来到，<br />路由你。</h1>
+          <p>
+            正式注册与登录会在域名接入后开放。现在每位访客都会获得独立的本地账户，
+            可以直接体验完整 Dashboard。
+          </p>
+          <div className="auth-placeholder-actions">
+            <Link href="/dashboard" className="landing-try">
+              <span>Enter dashboard</span><span className="landing-try-arrow">→</span>
+            </Link>
+            <Link href="/signup" className="auth-text-link">Create an account（即将开放）</Link>
+          </div>
+        </section>
+      </main>
     );
   }
 
@@ -51,7 +61,7 @@ export default function LoginPage() {
     const json = await res.json();
     setBusy(false);
     if (!res.ok) return setError(json.error?.message ?? "验证失败");
-    router.push("/");
+    router.push("/dashboard");
     router.refresh();
   }
 

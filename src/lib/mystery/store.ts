@@ -11,6 +11,7 @@ import {
   type ConstraintAssurance, type RejectReason,
 } from "./types";
 import { REJECT_REASON_LABEL } from "./types";
+import { projectMysteryTransport, type MysteryTransportView } from "./access";
 
 /**
  * 盲盒状态读写。
@@ -159,6 +160,7 @@ function buildAssurances(
 
 export interface TripView {
   trip: { id: string; status: string; itineraryId: string };
+  transport: MysteryTransportView;
   boxes: BoxView[];
   openedCount: number;
   totalCount: number;
@@ -178,6 +180,7 @@ export function getTripView(userId: string, tripId: string, now = nowIso()): Tri
   const boxes = rows.map((r) => toBoxView(r, plan, now));
   return {
     trip: { id: trip.id, status: trip.status, itineraryId: trip.itinerary_id },
+    transport: projectMysteryTransport(plan),
     boxes,
     openedCount: rows.filter((r) => r.opened_at).length,
     totalCount: rows.length,
@@ -273,6 +276,14 @@ export function openBox(
   } else if (row.chosen !== chosen) {
     // 已经开过的盒允许改选主选/备选，但开盒时刻不变（那是 Discovery Hit 的测量点）
     run("update mystery_boxes set chosen = ? where id = ?", chosen, boxId);
+  }
+
+  const remaining = get<{ n: number }>(
+    "select count(*) n from mystery_boxes where trip_id = ? and opened_at is null",
+    row.trip_id,
+  )?.n ?? 0;
+  if (remaining === 0) {
+    run("update mystery_trips set status = 'completed', updated_at = ? where id = ?", now, row.trip_id);
   }
 
   const fresh = get<BoxRow>("select * from mystery_boxes where id = ?", boxId)!;

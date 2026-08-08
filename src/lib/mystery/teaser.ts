@@ -103,7 +103,10 @@ function durationText(minutes: number): string {
  */
 export function renderTeaser(f: TeaserFacts): string {
   const lines: string[] = [];
-  lines.push(f.revealsDayBefore ? "明天有个盒子。" : "今天有个盒子。");
+  // ★ 只有「前一晚就揭晓」时才说「明天」。
+  //   不能无条件写「今天」—— 用户在列表里会提前几天看到这些 teaser，
+  //   对一个两周后的盒子说「今天」是错的。日期由界面上的解锁时间承担。
+  if (f.revealsDayBefore) lines.push("明天的盒子：");
   lines.push(`${f.leaveBy} 出门`);
 
   const place = f.outdoor === true ? "室外" : f.outdoor === false ? "室内" : "";
