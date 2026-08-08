@@ -101,6 +101,7 @@ export default function PlanPage() {
   const [pace, setPace] = useState("balanced");
   const [budgetMode, setBudgetMode] = useState("balanced");
   const [special, setSpecial] = useState("");
+  const [allowNearbyCityExpansion, setAllowNearbyCityExpansion] = useState(false);
 
   const [planId, setPlanId] = useState("quick");
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
@@ -180,6 +181,7 @@ export default function PlanPage() {
   );
   const cleanDestinations = cities.filter((city) => city.cityName.trim());
   const cleanCities = cleanDestinations.map((city) => city.cityName.trim());
+  const expansionAvailable = cleanCities.length === 1 && totalDays >= 5;
   const tooManyCities = cleanCities.length > totalDays;
   const badDates = endDate < startDate;
 
@@ -215,6 +217,7 @@ export default function PlanPage() {
       interests,
       pace,
       budgetMode,
+      allowNearbyCityExpansion: expansionAvailable && allowNearbyCityExpansion,
       ...(special.trim() ? { specialRequirements: special.trim() } : {}),
     };
   }
@@ -457,6 +460,26 @@ export default function PlanPage() {
               </span>
             )}
           </div>
+          <label className={`mt-3 flex items-start gap-2 text-sm ${expansionAvailable ? "" : "muted"}`}>
+            <input
+              className="mt-1"
+              type="checkbox"
+              checked={expansionAvailable && allowNearbyCityExpansion}
+              disabled={!expansionAvailable || busy}
+              onChange={(event) => {
+                setAllowNearbyCityExpansion(event.target.checked);
+                setSuggestion(null);
+                setQuote(null);
+              }}
+            />
+            <span>
+              允许 AI 扩展到周边城市
+              <span className="muted block text-xs">
+                仅在一个目的地且行程至少 5 天时生效；建议城市仍须通过官方城市库、
+                地理编码和 350km 距离核验。
+              </span>
+            </span>
+          </label>
         </div>
 
         {/* ── 同行人 ── */}

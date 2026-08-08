@@ -133,3 +133,11 @@ test("区县名称与代码不能只给一个", () => {
     cities: [{ name: "北京", order: 0, areaCode: "110101" }],
   })).success, false);
 });
+
+test("周边城市扩展开关对旧请求默认关闭，也可显式开启", () => {
+  const legacy = zTripRequest.parse(req());
+  assert.equal(legacy.allowNearbyCityExpansion, false);
+
+  const enabled = zTripRequest.parse(req({ allowNearbyCityExpansion: true }));
+  assert.equal(enabled.allowNearbyCityExpansion, true);
+});

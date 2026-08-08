@@ -162,10 +162,14 @@ export const flightStrategy: RouteStrategy = {
   async run(ctx) {
     const candidates: RouteCandidate[] = [];
     let used = 0;
+    const originHasAirport = hasAirport(ctx.from.name);
+    const destinationHasAirport = hasAirport(ctx.to.name);
+    let directPairQueried = false;
 
     // ── 直飞 ──
-    if (hasAirport(ctx.from.name) && hasAirport(ctx.to.name)) {
+    if (originHasAirport && destinationHasAirport) {
       used++;
+      directPairQueried = true;
       const direct = await searchDirectFlights({
         date: ctx.date, fromCity: ctx.from.name, toCity: ctx.to.name, limit: 40,
       });
@@ -177,19 +181,30 @@ export const flightStrategy: RouteStrategy = {
 
     // ── 邻近机场：只在没拿到直飞时扩搜，避免无谓消耗配额 ──
     if (candidates.length === 0) {
-      const originAlts = hasAirport(ctx.from.name)
-        ? [null]
-        : nearbyAirportCities(ctx.from.location, NEARBY_AIRPORT_MAX_METERS, NEARBY_AIRPORT_LIMIT, ctx.from.name);
-      const destAlts = hasAirport(ctx.to.name)
-        ? [null]
-        : nearbyAirportCities(ctx.to.location, NEARBY_AIRPORT_MAX_METERS, NEARBY_AIRPORT_LIMIT, ctx.to.name);
+      const originAlts = [
+        ...(originHasAirport ? [null] : []),
+        ...nearbyAirportCities(
+          ctx.from.location, NEARBY_AIRPORT_MAX_METERS, NEARBY_AIRPORT_LIMIT, ctx.from.name,
+        ),
+      ];
+      const destAlts = [
+        ...(destinationHasAirport ? [null] : []),
+        ...nearbyAirportCities(
+          ctx.to.location, NEARBY_AIRPORT_MAX_METERS, NEARBY_AIRPORT_LIMIT, ctx.to.name,
+        ),
+      ];
+      // 两端本来都有机场时留一次配额给真正的中转航班策略。
+      const lookupCap = originHasAirport && destinationHasAirport
+        ? Math.max(used, ctx.flightQuotaLeft - 1)
+        : ctx.flightQuotaLeft;
 
       for (const o of originAlts) {
         for (const d of destAlts) {
-          if (used >= ctx.flightQuotaLeft) break;
+          if (used >= lookupCap) break;
           const fromCity = o?.name ?? ctx.from.name;
           const toCity = d?.name ?? ctx.to.name;
           if (fromCity === toCity) continue;
+          if (directPairQueried && !o && !d) continue;
           used++;
           const flights = await searchDirectFlights({
             date: ctx.date, fromCity, toCity, limit: 40,

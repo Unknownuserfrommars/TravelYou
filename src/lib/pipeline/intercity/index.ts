@@ -2,6 +2,7 @@ import type { BudgetModeT } from "@/lib/types/trip";
 import { railStrategy } from "./strategies/rail";
 import { flightStrategy } from "./strategies/flight";
 import { transferFlightStrategy } from "./strategies/transfer";
+import { hasAirport } from "@/lib/providers/flight/city-codes";
 import { explainChoice, rankCandidates, type CostBreakdown } from "./cost";
 import type { RouteCandidate, RouteStrategy, StrategyContext } from "./types";
 
@@ -44,9 +45,7 @@ export async function planIntercityLeg(ctx: StrategyContext): Promise<IntercityD
   // 一个技能的所有产出方式都被禁了就别跑——省的是真金白银的第三方配额。
   // ★ 但要记住「有东西是被禁掉的」：否则技能被全部禁完时结果和
   //   「数据源查不到」长得一模一样，调用方就没法如实告诉用户原因了。
-  const runnable = STRATEGIES.filter((s) => s.applies(ctx));
-  const applicable = runnable.filter((s) => s.produces.some((m) => !avoid.has(m)));
-  const skippedByConstraint = runnable.length - applicable.length;
+  const normallyRunnable = STRATEGIES.filter((s) => s.applies(ctx));
 
   const excluded = [...avoid].join("/");
   const blocked = (used: number, exhausted: boolean): IntercityDecision => ({
@@ -65,14 +64,33 @@ export async function planIntercityLeg(ctx: StrategyContext): Promise<IntercityD
   let flightLookupsUsed = 0;
 
   // 铁路不吃配额，先并发跑；航空类按剩余配额顺序跑，便于精确扣减
-  const free = applicable.filter((s) => s.name === "rail");
-  const paid = applicable.filter((s) => s.name !== "rail");
+  const freeRunnable = normallyRunnable.filter((s) => s.name === "rail");
+  const free = freeRunnable.filter((s) => s.produces.some((m) => !avoid.has(m)));
 
   const freeResults = await Promise.allSettled(free.map((s) => s.run({ ...ctx })));
   freeResults.forEach((r, i) => {
     if (r.status === "fulfilled") candidates.push(...r.value.candidates);
     else console.warn(`[m48] 策略 ${free[i].name} 失败:`, r.reason?.message ?? r.reason);
   });
+
+  const hasRailCandidate = candidates.some((candidate) => candidate.kind === "rail");
+  // 正常距离阈值只负责“铁路有方案时是否值得比较飞机”。铁路完全无方案时，
+  // 航空变成兜底，不能再被 800km 阈值挡掉；但仍严格遵守禁飞约束与查询配额。
+  const paidRunnable = STRATEGIES.filter((strategy) => {
+    if (strategy.name === "rail") return false;
+    if (normallyRunnable.includes(strategy)) return true;
+    if (hasRailCandidate || ctx.flightQuotaLeft <= 0) return false;
+    if (strategy.name === "flight") return true;
+    return strategy.name === "transfer-flight"
+      && hasAirport(ctx.from.name)
+      && hasAirport(ctx.to.name);
+  });
+  const paid = paidRunnable.filter((s) => s.produces.some((m) => !avoid.has(m)));
+  const allRunnable = [...new Set([...freeRunnable, ...paidRunnable])];
+  const skippedByConstraint = allRunnable
+    .filter((s) => !s.produces.some((m) => !avoid.has(m)))
+    .length;
+  const applicableCount = free.length + paid.length;
 
   for (const strategy of paid) {
     if (quotaLeft <= 0) break;
@@ -98,7 +116,7 @@ export async function planIntercityLeg(ctx: StrategyContext): Promise<IntercityD
   // 一个候选都没有：如果确实有技能是被硬约束挡掉的，就得说清楚是这个原因，
   // 而不是含糊地回一个 null 让调用方当成「查不到」。
   if (!candidates.length) {
-    return skippedByConstraint > 0 ? blocked(flightLookupsUsed, applicable.length === 0) : null;
+    return skippedByConstraint > 0 ? blocked(flightLookupsUsed, applicableCount === 0) : null;
   }
 
   // ── P1 硬需求：过滤掉用户明确拒绝的交通方式 ──

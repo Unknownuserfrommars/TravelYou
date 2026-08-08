@@ -27,12 +27,19 @@ import {
 } from "@/lib/types/trip";
 import { allocateDays } from "./day-allocation";
 import { isRouteFeasible } from "./city-order";
-import { buildDayPrompt, buildSkeletonPrompt, SYSTEM_DAYS, SYSTEM_SKELETON } from "./prompts";
+import {
+  buildDayPrompt, buildNearbyCityExpansionPrompt, buildSkeletonPrompt,
+  SYSTEM_CITY_EXPANSION, SYSTEM_DAYS, SYSTEM_SKELETON,
+} from "./prompts";
 import { STAY_RATE, computeBudget, roomsFor } from "./rebudget";
 import { hasFatal, needsRepair, validateAndFix, type ValidateContext } from "./validate";
 import { critiquePlan } from "./critic";
 import { loadDNA } from "@/lib/profile/store";
-import { geocodeScope } from "@/lib/cities";
+import { findCity, geocodeScope } from "@/lib/cities";
+import {
+  shouldExpandNearbyCities, verifyNearbyCitySuggestions, zNearbyCityExpansion,
+} from "./city-expansion";
+import { repairDuplicateActivities } from "./deduplicate";
 
 /**
  * 生成管线（规格书 §7）。
@@ -198,13 +205,94 @@ async function buildPlan(
 
   // ── Step 1: resolve_cities ──
   setStage(jobId, "resolve_cities");
-  const ordered = [...request.cities].sort((a, b) => a.order - b.order);
+  let ordered = [...request.cities].sort((a, b) => a.order - b.order);
+  const preResolved = new Map<string, CityLocation>();
+
+  // 只有用户显式勾选后才让模型建议周边城市。模型的输出不是事实：正式加入前还要
+  // 通过全国行政区划城市库、地点数据源地理编码和 350km 距离三重校验。
+  if (shouldExpandNearbyCities(request, totalDays)) {
+    const baseRequested = ordered[0];
+    const baseOfficial = findCity(baseRequested.name);
+    const baseLocation = await provider.geocodeCity(baseOfficial?.name ?? baseRequested.name);
+    preResolved.set(baseRequested.name, baseLocation);
+    const maxCities = totalDays >= 8 ? 2 : 1;
+
+    try {
+      const expansionRes = await callJson(
+        modelPlan,
+        SYSTEM_CITY_EXPANSION,
+        buildNearbyCityExpansionPrompt({
+          baseCity: baseOfficial?.name ?? baseRequested.name,
+          originCity: request.originCity,
+          returnCity: request.returnCity,
+          totalDays,
+          maxCities,
+          interests: request.interests,
+          specialRequirements: request.specialRequirements,
+        }),
+      );
+      accumulate(usage, expansionRes.usage, modelPlan.modelId);
+      const proposed = zNearbyCityExpansion.safeParse(expansionRes.data);
+      const excludedCodes = new Set(
+        [...ordered.map((city) => city.name), request.originCity, request.returnCity]
+          .map((name) => findCity(name)?.code)
+          .filter((code): code is string => Boolean(code)),
+      );
+      const expanded = proposed.success
+        ? await verifyNearbyCitySuggestions({
+            baseLocation,
+            suggestions: proposed.data.cities,
+            excludedCodes,
+            maxCities,
+            geocode: (name) => provider.geocodeCity(name),
+          })
+        : [];
+
+      if (expanded.length) {
+        ordered = [
+          ...ordered,
+          ...expanded.map(({ city }, index) => ({
+            name: city.name,
+            cityCode: city.code,
+            order: ordered.length + index,
+          })),
+        ];
+        for (const item of expanded) preResolved.set(item.city.name, item.location);
+        warnings.push({
+          code: "W-CITY-EXPANDED",
+          severity: "info",
+          message: `已按你的授权将旅游范围扩展到${expanded.map((item) => `「${item.city.name}」`).join("、")}；候选均通过官方城市库、地理编码与 350km 距离核验。`,
+          refType: null,
+          refId: null,
+        });
+      } else {
+        warnings.push({
+          code: "W-CITY-EXPANSION-SKIPPED",
+          severity: "info",
+          message: "未找到同时通过官方城市库、地理编码与 350km 距离核验的周边城市，保留原单城行程。",
+          refType: null,
+          refId: null,
+        });
+      }
+    } catch (error) {
+      console.warn("[m48] nearby-city expansion skipped", error instanceof Error ? error.message : error);
+      warnings.push({
+        code: "W-CITY-EXPANSION-SKIPPED",
+        severity: "info",
+        message: "周边城市建议暂时无法完成可靠核验，已安全保留原单城行程。",
+        refType: null,
+        refId: null,
+      });
+    }
+  }
+
   const originLoc = await provider.geocodeCity(request.originCity);
   const returnLoc = await provider.geocodeCity(request.returnCity);
   const cityLocs: CityLocation[] = [];
   const areaByCity = new Map<string, { areaName: string; areaCode: string }>();
   for (const requestedCity of ordered) {
-    const base = await provider.geocodeCity(requestedCity.name);
+    const base = preResolved.get(requestedCity.name)
+      ?? await provider.geocodeCity(requestedCity.name);
     if (!requestedCity.areaName || !requestedCity.areaCode) {
       cityLocs.push(base);
       continue;
@@ -555,6 +643,10 @@ async function buildPlan(
     }
     day.notes = day.notes.slice(0, 3);
   }
+
+  // 模型一旦重复安排 POI，立刻用同城未使用且已核验的候选替换；没有候选才删除。
+  // 放在 enrich 和 fetch_transits 之前，确保替换项的详情、路线与预算全部重新计算。
+  repairDuplicateActivities(days, poiByCity);
 
   // ── Step 7: enrich（服务端回填坐标/地址/链接，覆盖模型给的任何值）──
   setStage(jobId, "enrich");

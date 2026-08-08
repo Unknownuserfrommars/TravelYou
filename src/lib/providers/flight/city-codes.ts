@@ -2,8 +2,8 @@
  * 城市 → IATA 城市代码。VariFlight 的 depcity/arrcity 用的是城市码
  * （多机场城市用聚合码，如北京 BJS 覆盖 PEK/PKX，上海 SHA 覆盖 SHA/PVG）。
  *
- * 没收录 = 该城市没有民航机场（如苏州），航班自然不可选，只走铁路。
- * 这是正确行为，不要为了"有结果"去猜最近的机场。
+ * 没收录 = 该城市没有可直接查询的民航城市码（如苏州）。交通策略可再基于
+ * 已知坐标寻找距离受限的邻近机场，但不能凭名称猜机场代码。
  */
 export const CITY_IATA: Record<string, string> = {
   北京: "BJS", 上海: "SHA", 广州: "CAN", 深圳: "SZX", 成都: "CTU",

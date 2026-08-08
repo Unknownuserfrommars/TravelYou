@@ -349,6 +349,8 @@ export const zTripRequest = z
     interests: z.array(z.string()).max(10).default([]),
     pace: zPace,
     budgetMode: zBudgetMode,
+    /** 单一目的地且行程较长时，允许 AI 提议经服务端核验的周边城市。 */
+    allowNearbyCityExpansion: z.boolean().default(false),
     specialRequirements: z.string().max(200).optional(),
   })
   .refine((r) => r.endDate >= r.startDate, {
