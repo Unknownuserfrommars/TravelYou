@@ -322,20 +322,27 @@ body {
 }
 
 .landing-kicker {
-  margin-bottom: clamp(1.5rem, 3vw, 3rem);
+  margin-bottom: clamp(1rem, 2vw, 1.75rem);
   font-size: 0.78rem;
   font-weight: 800;
   letter-spacing: 0.15em;
   text-transform: uppercase;
 }
 
+/*
+ * ★ 字号是跟着标题长度配的。
+ *   9.8vw（1280 下 125px）是给「少做攻略，多去抵达」那种两行短句的；
+ *   换成「知道去哪，不知道会遇见什么。」三行之后 h1 涨到 316px，
+ *   把 CTA 按钮顶到折叠线以下（实测底部 802 > 720）——
+ *   落地页最不能掉出首屏的就是行动按钮。
+ */
 .landing-hero h1 {
-  max-width: 9ch;
+  max-width: 11ch;
   margin: 0;
-  font-size: clamp(4.25rem, 9.8vw, 10rem);
+  font-size: clamp(3.4rem, 7.6vw, 7.5rem);
   font-weight: 900;
-  line-height: 0.84;
-  letter-spacing: -0.09em;
+  line-height: 0.9;
+  letter-spacing: -0.075em;
 }
 
 .landing-hero h1 em {
@@ -348,7 +355,7 @@ body {
 
 .landing-lede {
   max-width: 29rem;
-  margin: clamp(2rem, 4vw, 4rem) 0 0;
+  margin: clamp(1.25rem, 2.2vw, 2rem) 0 0;
   font-size: clamp(1.05rem, 1.7vw, 1.35rem);
   line-height: 1.55;
   letter-spacing: -0.025em;

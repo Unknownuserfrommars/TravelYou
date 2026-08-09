@@ -1,21 +1,32 @@
 import Image from "next/image";
 import Link from "next/link";
 
+/**
+ * ★ 这三条对应产品真正的三层，不是三个功能点：
+ *     Traveler DNA → Experience 发现 → 盲盒揭晓
+ *
+ *   改之前写的是「先聊，再出发 / 路线真的顺 / 每笔代价都看得见」——
+ *   中间那条正是评审批评的「路径规划只占很小一部分」。
+ *   路线现在是**结果**，不是卖点，所以它退到第三条的半句里。
+ */
 const FEATURES = [
   {
     index: "01",
-    title: "先聊，再出发",
-    text: "不用从一张空白表格开始。说出想去哪里、和谁出发、在意什么，路由你会把对话变成行程参数。",
+    title: "先弄清你的执念",
+    text: "不是让你勾兴趣标签。聊几句，找出你愿意为它专门绕路的那种东西——"
+      + "而且每一条都能翻回你自己说过的原话。",
   },
   {
     index: "02",
-    title: "路线真的顺",
-    text: "跨城交通按门到门时间比较，城市顺序、到达时段和每天强度一起算，不只是在地图上连几条线。",
+    title: "再找你没想到的",
+    text: "我们找的不是「哪里好玩」，是「什么时候、以什么方式、为什么值得你去」。"
+      + "一趟没坐过的绿皮车、10 点就散的早市——地点清单里没有这些。",
   },
   {
     index: "03",
-    title: "每笔代价都看得见",
-    text: "绕路多久、预算花在哪、哪些价格是实时、哪些是估算，都在决定前讲清楚。",
+    title: "最后才排成路线",
+    text: "到了正确的时间，惊喜才一个一个出现。跨城交通你自己订所以看得见，"
+      + "落地之后的一切按时揭晓。",
   },
 ] as const;
 
@@ -31,30 +42,31 @@ export default function LandingPage() {
           <a href="#how-it-works">它怎么工作</a>
           <a href="#why-us">为什么是它</a>
         </nav>
-        <Link href="/signin" className="landing-signin">Sign in <span aria-hidden="true">↗</span></Link>
+        <Link href="/signin" className="landing-signin">登录 <span aria-hidden="true">↗</span></Link>
       </header>
 
       <main>
         <section className="landing-hero">
           <div className="landing-hero-copy">
-            <p className="landing-kicker"><span /> AI TRAVEL, BUILT AROUND YOU</p>
-            <h1>少做攻略，<br /><em>多去抵达。</em></h1>
+            <p className="landing-kicker"><span /> 看起来像盲盒，背后一点都不随机</p>
+            <h1>知道去哪，<br /><em>不知道会遇见什么。</em></h1>
             <p className="landing-lede">
-              从一句“我想出去走走”，到一条能真正出发的路线。
-              路由你理解你的偏好、预算和时间，把复杂选择排成一趟属于你的旅行。
+              先聊出你的旅行执念，再从真实可核验的数据里，
+              找出你原本不知道、但真的会心动的体验——
+              到了正确的时间，它们才一个一个出现。
             </p>
             <div className="landing-actions">
               <Link href="/signin?next=/dashboard" className="landing-try">
-                <span>开始规划</span><span className="landing-try-arrow" aria-hidden="true">↗</span>
+                <span>开一次盲盒</span><span className="landing-try-arrow" aria-hidden="true">↗</span>
               </Link>
-              <p>先聊两句，再决定去哪<br />不用先填表</p>
+              <p>不用先填表<br />也不用先想好去哪</p>
             </div>
 
             {/* 三个数据跟着文案走，不再浮在右侧窄列里 */}
             <div className="landing-proof" aria-label="产品亮点">
-              <div><strong>先懂你</strong><span>对话生成旅行画像</span></div>
-              <div><strong>再发现</strong><span>你没想到但会心动的</span></div>
-              <div><strong>最后排路线</strong><span>门到门比较，代价透明</span></div>
+              <div><strong>执念</strong><span>每条偏好都能翻回你的原话</span></div>
+              <div><strong>体验</strong><span>不是地点，是何时以何种方式</span></div>
+              <div><strong>揭晓</strong><span>到点才开，代价提前讲清</span></div>
             </div>
           </div>
 
@@ -72,7 +84,7 @@ export default function LandingPage() {
         <section id="how-it-works" className="landing-section landing-how">
           <div className="landing-section-heading">
             <p>HOW IT WORKS</p>
-            <h2>你负责想象旅程，<br />剩下的交给路由你。</h2>
+            <h2>不是替你规划路线，<br />是替你发现值得去的。</h2>
           </div>
           <div className="landing-feature-grid">
             {FEATURES.map((feature) => (
@@ -86,10 +98,10 @@ export default function LandingPage() {
         </section>
 
         <section id="why-us" className="landing-manifesto">
-          <p className="landing-kicker"><span /> NOT ANOTHER LIST OF PLACES</p>
+          <p className="landing-kicker"><span /> POI 是「有什么地方」，我们做的是「为什么值得你去」</p>
           <blockquote>
-            “好的旅行规划，不是塞进更多景点。<br />
-            是替你留下真正想记住的那一段。”
+            “确定性负责安全，<br />
+            不确定性负责惊喜。”
           </blockquote>
           <div className="landing-route-line" aria-hidden="true">
             <i /><i /><i /><i />
@@ -99,10 +111,10 @@ export default function LandingPage() {
         <section className="landing-final-cta">
           <div>
             <p>READY WHEN YOU ARE</p>
-            <h2>下一站，<br />由你开始。</h2>
+            <h2>下一个盒子，<br />等你来开。</h2>
           </div>
           <Link href="/signin?next=/dashboard" className="landing-try landing-try-light">
-            <span>Try now</span><span className="landing-try-arrow" aria-hidden="true">→</span>
+            <span>开一次盲盒</span><span className="landing-try-arrow" aria-hidden="true">→</span>
           </Link>
         </section>
       </main>

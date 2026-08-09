@@ -94,6 +94,8 @@ export default function PlanPage() {
   const [prefilled, setPrefilled] = useState<string[]>([]);
   /** 画像里的硬性要求：表单上没有对应控件，但生成时确实会生效，必须显式告知 */
   const [avoidModes, setAvoidModes] = useState<string[]>([]);
+  /** 首次使用且画像为空时，引导用户先和 AI 聊聊；加载失败时不误报。 */
+  const [profileEmpty, setProfileEmpty] = useState(false);
 
   const [originSelection, setOriginSelection] = useState<DestinationChoice>(destination("上海"));
   const [returnSelection, setReturnSelection] = useState<DestinationChoice>({ cityName: "" });
@@ -188,6 +190,7 @@ export default function PlanPage() {
     // ★ 只填、不锁：填完之后这些字段和用户自己选的完全一样，可以随便改。
     //   画像影响的是默认值，不是最终请求——所以下面还会把预填这件事明确写出来。
     fetch("/api/profile").then((r) => r.json()).then((d) => {
+      setProfileEmpty(d?.empty === true);
       if (!d?.prefill || d.empty) return;
       const p = d.prefill as {
         interests?: string[]; pace?: string | null;
@@ -508,6 +511,14 @@ export default function PlanPage() {
         </p>
         <p className="muted mt-1 text-xs">当前规划会自动保存，切换到盲盒等页面后回来仍会保留。</p>
       </div>
+
+      {profileEmpty && (
+        <div className="panel p-3 text-sm" role="status">
+          第一次来？可以先去
+          <Link href="/dashboard/profile" className="mx-1 underline">旅行画像</Link>
+          和 AI 聊一聊，让它更了解你，之后的路线推荐会更贴合你的喜好。
+        </div>
+      )}
 
       {/* 表单被画像动过就明说，并给一条回到访谈页的路 */}
       {(prefilled.length > 0 || avoidModes.length > 0) && (
