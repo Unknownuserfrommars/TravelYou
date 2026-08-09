@@ -227,18 +227,24 @@ body {
 
 /* Marketing landing */
 .landing-page {
-  --landing-ink: #102d2a;
-  --landing-coral: #ff5e45;
-  --landing-cream: #f3f0e7;
-  --landing-line: rgb(16 45 42 / 0.18);
+  /* 黑金紫。金色只用来点真正重要的词，正文一律浅色 —— 满页金字会让每个词都不重要。 */
+  --l-bg: #0b0a0f;
+  --l-surface: #131120;
+  --l-text: #f4f1ea;
+  --l-muted: #a09aae;
+  --l-gold: #d9a441;
+  --l-gold-lit: #f0c368;
+  --l-violet: #8b5cf6;
+  --l-violet-lit: #a78bfa;
+  --l-line: rgb(244 241 234 / 0.13);
+
   min-height: 100vh;
   overflow: hidden;
-  background-color: var(--landing-cream);
+  background-color: var(--l-bg);
   background-image:
-    radial-gradient(circle at 20% 30%, rgb(16 45 42 / 0.035) 0 0.55px, transparent 0.7px),
-    radial-gradient(circle at 70% 65%, rgb(255 94 69 / 0.035) 0 0.5px, transparent 0.7px);
-  background-size: 5px 5px, 7px 7px;
-  color: var(--landing-ink);
+    radial-gradient(ellipse 70% 50% at 78% 8%, rgb(217 164 65 / 0.11), transparent 70%),
+    radial-gradient(ellipse 60% 45% at 12% 62%, rgb(139 92 246 / 0.1), transparent 70%);
+  color: var(--l-text);
 }
 
 .landing-nav,
@@ -248,392 +254,717 @@ body {
   margin-inline: auto;
 }
 
+/* ── 导航 ─────────────────────────────────────────────── */
 .landing-nav {
-  min-height: 5.75rem;
+  min-height: 5.5rem;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 1.5rem;
-  border-bottom: 1px solid var(--landing-line);
+  gap: 2rem;
+  border-bottom: 1px solid var(--l-line);
 }
 
 .landing-brand {
   display: inline-flex;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.7rem;
   color: inherit;
-  font-size: 1.1rem;
   font-weight: 850;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.02em;
 }
 
 .landing-brand-mark {
-  width: 1.9rem;
-  height: 1.9rem;
+  width: 2.1rem;
+  height: 2.1rem;
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: var(--landing-ink);
-  color: var(--landing-cream);
-  font-size: 0.65rem;
-  letter-spacing: 0;
+  background: var(--l-gold);
+  color: var(--l-bg);
+  font-size: 0.86rem;
+  font-weight: 900;
+}
+
+.landing-brand-tag {
+  padding-left: 0.8rem;
+  border-left: 1px solid var(--l-line);
+  color: var(--l-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
 }
 
 .landing-nav-links {
+  margin-left: auto;
   display: flex;
-  align-items: center;
-  gap: clamp(1.1rem, 3vw, 3rem);
-  font-size: 0.82rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  gap: 2rem;
 }
 
 .landing-nav-links a {
-  color: inherit;
-  transition: opacity 160ms ease;
+  color: var(--l-muted);
+  font-size: 0.88rem;
+  font-weight: 700;
+  transition: color 0.18s;
 }
 
 .landing-nav-links a:hover {
-  opacity: 0.58;
+  color: var(--l-text);
 }
 
 .landing-signin {
-  padding: 0.65rem 1.15rem;
-  border: 1px solid var(--landing-ink);
+  padding: 0.55rem 1.15rem;
+  border: 1px solid rgb(217 164 65 / 0.5);
   border-radius: 999px;
+  color: var(--l-gold-lit);
+  font-size: 0.86rem;
+  font-weight: 800;
+  transition: background 0.18s, border-color 0.18s;
 }
 
-/*
- * ★ 首屏必须装得下大图。
- *   之前 .landing-visual 是 grid-column: 1 / -1 + min-height: 34rem，
- *   被挤到第二行，实测 y=812（视口 720）—— 落地第一眼只有一堵字，
- *   最抓眼的图完全看不到。现在图进右列、与文案同行。
- */
+.landing-signin:hover {
+  border-color: var(--l-gold);
+  background: rgb(217 164 65 / 0.12);
+}
+
+/* ── 1 首屏 ───────────────────────────────────────────── */
 .landing-hero {
   width: min(100% - 2rem, 94rem);
-  min-height: calc(100vh - 5.75rem);
   margin-inline: auto;
-  padding: clamp(2rem, 5vw, 4rem) 0 clamp(1.5rem, 3vw, 3rem);
+  padding: clamp(3rem, 6vw, 5.5rem) 0 clamp(3rem, 5vw, 5rem);
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(18rem, 0.95fr);
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: clamp(2rem, 4vw, 4rem);
   align-items: center;
-  gap: clamp(2rem, 4vw, 4.5rem);
 }
 
 .landing-kicker {
-  margin-bottom: clamp(1rem, 2vw, 1.75rem);
+  margin-bottom: clamp(1rem, 2vw, 1.6rem);
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--l-gold-lit);
   font-size: 0.78rem;
   font-weight: 800;
   letter-spacing: 0.15em;
   text-transform: uppercase;
 }
 
-/*
- * ★ 字号是跟着标题长度配的。
- *   9.8vw（1280 下 125px）是给「少做攻略，多去抵达」那种两行短句的；
- *   换成「知道去哪，不知道会遇见什么。」三行之后 h1 涨到 316px，
- *   把 CTA 按钮顶到折叠线以下（实测底部 802 > 720）——
- *   落地页最不能掉出首屏的就是行动按钮。
- */
+.landing-kicker > span:first-child {
+  width: 0.45rem;
+  height: 0.45rem;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--l-gold, currentColor);
+}
+
 .landing-hero h1 {
-  /* ★ 不能用 ch：ch 是数字「0」的宽度（约 0.55em），11ch 对中文只有 6~7 个字宽，
-     「不知道会遇见什么。」会被拆成两行。中文一个字就是 1em，按 em 算才对得上。 */
-  max-width: 8.6em;
+  /* ★ 不能用 ch：ch 是数字「0」的宽度（约 0.55em），对中文只有半个字。
+     中文一个字就是 1em —— 最长那行 10 个字，10.6em 刚好放得下不折行。 */
+  max-width: 10.6em;
   margin: 0;
-  /* 5.4vw ≈ 文案列宽 ÷ 8.6em：正好让最长那行「不知道遇见什么。」整行放下 */
-  font-size: clamp(2.8rem, 5.4vw, 5.8rem);
+  font-size: clamp(2.5rem, 5vw, 5.4rem);
   font-weight: 900;
-  /* ★ 中文字面几乎撑满 em 框，0.9 的行高会让上下两行的**墨迹真的重叠** ——
-     实测 96px 字号下行矩形高 109–122px，比 86.4px 的行高还大。
-     西文标题惯用的 0.85~0.9 在这里不能照搬，1.02 是不出现重叠的下限。 */
+  /* ★ 中文字面几乎撑满 em 框，西文标题惯用的 0.85~0.9 会让两行墨迹真的重叠。1.02 是下限。 */
   line-height: 1.02;
-  letter-spacing: -0.075em;
+  letter-spacing: -0.055em;
 }
 
 .landing-hero h1 em {
   display: block;
-  color: var(--landing-coral);
-  font-family: Georgia, "Times New Roman", serif;
-  font-weight: 500;
-  letter-spacing: -0.07em;
+  color: var(--l-gold-lit);
+  font-style: normal;
 }
 
 .landing-lede {
-  max-width: 29rem;
-  margin: clamp(1.25rem, 2.2vw, 2rem) 0 0;
-  font-size: clamp(1.05rem, 1.7vw, 1.35rem);
-  line-height: 1.55;
-  letter-spacing: -0.025em;
+  max-width: 32rem;
+  margin: clamp(1.25rem, 2.2vw, 1.9rem) 0 0;
+  color: var(--l-muted);
+  font-size: clamp(1rem, 1.5vw, 1.2rem);
+  line-height: 1.7;
+  letter-spacing: -0.015em;
 }
 
 .landing-actions {
-  margin-top: 2.25rem;
+  margin-top: clamp(1.75rem, 3vw, 2.5rem);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 1.2rem 1.75rem;
+  gap: 0.9rem;
+}
+
+.landing-actions-center {
+  justify-content: center;
 }
 
 .landing-try {
-  min-height: 5.35rem;
-  min-width: 15.5rem;
+  min-height: 3.5rem;
+  padding: 0 0.5rem 0 1.6rem;
   display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 2rem;
-  padding: 0.55rem 0.65rem 0.55rem 2rem;
+  gap: 1rem;
   border-radius: 999px;
-  background: var(--landing-ink);
-  color: #fffaf0;
-  font-size: 1.15rem;
-  font-weight: 800;
-  transition: transform 180ms ease, background 180ms ease;
+  background: var(--l-gold);
+  color: #0b0a0f;
+  font-weight: 850;
+  letter-spacing: -0.01em;
+  transition: transform 0.18s, box-shadow 0.18s;
 }
 
 .landing-try:hover {
-  transform: translateY(-3px);
-  background: #1e4a45;
+  transform: translateY(-2px);
+  box-shadow: 0 10px 30px rgb(217 164 65 / 0.3);
 }
 
 .landing-try-arrow {
-  width: 4.1rem;
-  height: 4.1rem;
+  width: 2.5rem;
+  height: 2.5rem;
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: var(--landing-coral);
-  color: var(--landing-ink);
-  font-size: 1.6rem;
+  background: rgb(11 10 15 / 0.16);
+  font-size: 1rem;
 }
 
-/*
- * 三个数据横排在文案下面，而不是浮在右侧窄列里。
- * 原来它在 288px 的右列底对齐，和左边 731px 的文案完全脱节。
- */
-.landing-proof {
-  width: 100%;
-  margin-top: clamp(2rem, 4vw, 3rem);
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0;
-  border-top: 1px solid var(--landing-line);
-  color: rgb(16 45 42 / 0.68);
+/* 惊喜模式的按钮走紫色，和定制模式一眼分得开 */
+.landing-try-violet {
+  background: transparent;
+  border: 1px solid var(--l-violet);
+  color: var(--l-violet-lit);
 }
 
-.landing-proof div {
-  padding: 0.9rem 1rem 0.9rem 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  font-size: 0.8rem;
+.landing-try-violet .landing-try-arrow {
+  background: rgb(139 92 246 / 0.2);
 }
 
-.landing-proof div + div {
-  padding-left: 1rem;
-  border-left: 1px solid var(--landing-line);
+.landing-try-violet:hover {
+  background: rgb(139 92 246 / 0.14);
+  box-shadow: 0 10px 30px rgb(139 92 246 / 0.25);
 }
 
-.landing-proof strong {
-  color: var(--landing-ink);
+.landing-hero-foot {
+  margin: clamp(1.75rem, 3vw, 2.5rem) 0 0;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--l-line);
+  color: var(--l-muted);
+  font-size: 0.86rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
-/*
- * ★ 图跟文案同一行、同一屏。高度跟着视口走，不再用 min-height 把首屏撑爆。
- */
 .landing-visual {
-  position: relative;
-  grid-column: 2;
-  grid-row: 1;
-  width: 100%;
-  height: min(calc(100vh - 14rem), 38rem);
-  min-height: 20rem;
   margin: 0;
-  align-self: center;
+  display: grid;
+  place-items: center;
 }
 
-.landing-visual::before {
-  display: none;
+.hv {
+  width: 100%;
+  max-width: 32rem;
+  height: auto;
 }
 
-.landing-visual img {
-  z-index: 1;
-  object-fit: cover;
-  object-position: center bottom;
-  border-radius: 1.75rem;
-  box-shadow: none;
-  mix-blend-mode: multiply;
+/* 流光：一小段亮线沿路径循环 */
+.hv-flow {
+  stroke-dasharray: 18 900;
+  animation: hv-flow 7s linear infinite;
 }
 
+@keyframes hv-flow {
+  from { stroke-dashoffset: 918; }
+  to { stroke-dashoffset: 0; }
+}
+
+/* 定位点呼吸 */
+.hv-pin {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: hv-breathe 3.4s ease-in-out infinite;
+}
+
+@keyframes hv-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.055); }
+}
+
+/* 盒子脉冲：只动辉光，盒体不动 —— 动盒体会显得廉价 */
+.hv-box-glow {
+  animation: hv-pulse 2.8s ease-in-out infinite;
+}
+
+@keyframes hv-pulse {
+  0%, 100% { opacity: 0.65; }
+  50% { opacity: 1; }
+}
+
+.hv-sparks {
+  animation: hv-pulse 2.8s ease-in-out infinite 0.6s;
+}
+
+/* ── 分节通用 ─────────────────────────────────────────── */
 .landing-section {
-  padding: clamp(5rem, 9vw, 9rem) 0;
+  padding: clamp(4.5rem, 8vw, 8rem) 0;
 }
 
 .landing-section-heading {
-  display: grid;
-  grid-template-columns: 0.7fr 1.3fr;
-  gap: 2rem;
-  align-items: start;
-  margin-bottom: clamp(3rem, 7vw, 6rem);
+  max-width: 46rem;
+  margin-bottom: clamp(2.5rem, 5vw, 4rem);
 }
 
-.landing-section-heading p,
-.landing-feature-index {
+.landing-section-heading > p:first-child {
+  margin: 0 0 1.1rem;
+  color: var(--l-gold-lit);
   font-size: 0.75rem;
-  font-weight: 800;
-  letter-spacing: 0.13em;
+  font-weight: 850;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
 }
 
 .landing-section-heading h2 {
-  max-width: 13ch;
   margin: 0;
-  font-size: clamp(2.7rem, 6vw, 6rem);
-  font-weight: 850;
-  line-height: 0.94;
-  letter-spacing: -0.065em;
+  font-size: clamp(2.1rem, 4.2vw, 4rem);
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: -0.05em;
 }
 
-.landing-feature-grid {
+.landing-section-lede {
+  max-width: 40rem;
+  margin: 1.4rem 0 0;
+  color: var(--l-muted);
+  font-size: clamp(0.98rem, 1.35vw, 1.12rem);
+  line-height: 1.7;
+}
+
+/* ── 2 Experience ≠ POI ───────────────────────────────── */
+.landing-neq {
+  color: var(--l-gold);
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+.landing-versus-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  border-top: 1px solid var(--landing-line);
-  border-bottom: 1px solid var(--landing-line);
+  grid-template-columns: 1fr 1fr;
+  gap: clamp(1rem, 2vw, 1.5rem);
 }
 
-.landing-feature-card {
-  min-height: 24rem;
-  padding: clamp(1.5rem, 3vw, 3rem);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
+.landing-versus-col {
+  padding: clamp(1.5rem, 2.6vw, 2.4rem);
+  border: 1px solid var(--l-line);
+  border-radius: 1.5rem;
+  background: rgb(244 241 234 / 0.02);
 }
 
-.landing-feature-card > span {
+.landing-versus-col h3 {
+  margin: 0 0 1.5rem;
+  color: var(--l-muted);
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.landing-versus-col ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.9rem;
+}
+
+.landing-versus-col li {
+  padding-left: 1.5rem;
+  position: relative;
+  color: var(--l-muted);
+  font-size: clamp(0.95rem, 1.25vw, 1.08rem);
+  line-height: 1.5;
+}
+
+.landing-versus-col li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.62em;
+  width: 0.55rem;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.6;
+}
+
+.landing-versus-col-gold {
+  border-color: rgb(217 164 65 / 0.42);
+  background: rgb(217 164 65 / 0.05);
+}
+
+.landing-versus-col-gold h3 {
+  color: var(--l-gold-lit);
+}
+
+.landing-versus-col-gold li {
+  color: var(--l-text);
+}
+
+.landing-versus-col-gold li::before {
+  background: var(--l-gold);
+  opacity: 1;
+}
+
+.landing-versus-punch {
+  margin: clamp(2.5rem, 5vw, 4rem) 0 0;
+  font-size: clamp(1.3rem, 2.6vw, 2.3rem);
+  font-weight: 850;
+  line-height: 1.4;
+  letter-spacing: -0.04em;
+}
+
+.landing-versus-punch em {
+  color: var(--l-gold-lit);
+  font-style: normal;
+}
+
+/* ── 3 我们怎么工作 ───────────────────────────────────── */
+.landing-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 1px;
+  border: 1px solid var(--l-line);
+  border-radius: 1.5rem;
+  background: var(--l-line);
+  overflow: hidden;
+}
+
+.landing-steps li {
+  padding: clamp(1.4rem, 2.2vw, 2rem);
+  background: var(--l-bg);
+}
+
+.landing-step-n {
+  color: var(--l-gold);
   font-size: 0.75rem;
   font-weight: 850;
   letter-spacing: 0.12em;
 }
 
-.landing-feature-card + .landing-feature-card {
-  border-left: 1px solid var(--landing-line);
+.landing-steps h3 {
+  margin: 0.9rem 0 0.7rem;
+  font-size: clamp(1rem, 1.4vw, 1.2rem);
+  font-weight: 850;
+  letter-spacing: -0.02em;
 }
 
-.landing-feature-card:nth-child(2) {
-  background: var(--landing-ink);
-  color: var(--landing-cream);
+.landing-steps p {
+  margin: 0;
+  color: var(--l-muted);
+  font-size: 0.88rem;
+  line-height: 1.6;
 }
 
-.landing-feature-card h3 {
-  max-width: 10ch;
-  margin: auto 0 1.2rem;
-  font-size: clamp(1.9rem, 3.2vw, 3.2rem);
-  line-height: 0.98;
-  letter-spacing: -0.05em;
+.landing-how-punch {
+  margin: clamp(2.5rem, 4vw, 3.5rem) 0 0;
+  font-size: clamp(1.2rem, 2.2vw, 1.95rem);
+  font-weight: 850;
+  line-height: 1.45;
+  letter-spacing: -0.04em;
 }
 
-.landing-feature-card p:last-child {
-  max-width: 25rem;
-  color: currentColor;
+.landing-how-punch em {
+  color: var(--l-gold-lit);
+  font-style: normal;
+}
+
+.landing-checkpoint {
+  margin-top: clamp(2.5rem, 4vw, 3.5rem);
+  max-width: 42rem;
+  padding: clamp(1.5rem, 2.6vw, 2.2rem);
+  border: 1px solid var(--l-line);
+  border-radius: 1.5rem;
+  background: var(--l-surface);
+}
+
+.landing-checkpoint-title {
+  margin: 0 0 1.3rem;
   font-size: 0.95rem;
-  line-height: 1.65;
-  opacity: 0.72;
+  font-weight: 850;
 }
 
-.landing-manifesto {
-  width: 100%;
-  padding: clamp(5rem, 10vw, 10rem) max(1rem, calc((100vw - 94rem) / 2));
+.landing-checkpoint-options {
   display: grid;
-  grid-template-columns: minmax(14rem, 0.45fr) 1fr;
-  gap: clamp(2rem, 8vw, 8rem);
-  background: var(--landing-coral);
-  background-image: radial-gradient(circle, rgb(16 45 42 / 0.06) 0 0.55px, transparent 0.7px);
-  background-size: 5px 5px;
-  color: var(--landing-ink);
+  grid-template-columns: 1fr 1fr;
+  gap: 0.9rem;
 }
 
-.landing-route-line {
-  grid-column: 2;
-  height: 1px;
-  margin-top: 1.35rem;
-  background: currentColor;
+.landing-checkpoint-options > div {
+  padding: 1.15rem;
+  border: 1px solid var(--l-line);
+  border-radius: 1rem;
+  transition: border-color 0.18s, background 0.18s;
+}
+
+.landing-checkpoint-options > div:hover {
+  border-color: rgb(217 164 65 / 0.55);
+  background: rgb(217 164 65 / 0.06);
+}
+
+.landing-checkpoint-options span {
+  color: var(--l-gold);
+  font-size: 0.72rem;
+  font-weight: 850;
+  letter-spacing: 0.1em;
+}
+
+.landing-checkpoint-options strong {
+  margin-top: 0.55rem;
+  display: block;
+  font-size: 1.02rem;
+  font-weight: 850;
+  letter-spacing: -0.02em;
+}
+
+.landing-checkpoint-options p {
+  margin: 0.35rem 0 0;
+  color: var(--l-muted);
+  font-size: 0.86rem;
+}
+
+.landing-checkpoint-note {
+  margin: 1.3rem 0 0;
+  color: var(--l-muted);
+  font-size: 0.86rem;
+}
+
+/* ── 4 两种模式 ───────────────────────────────────────── */
+.landing-mode-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: clamp(1rem, 2vw, 1.5rem);
+}
+
+.landing-mode {
+  padding: clamp(1.75rem, 3vw, 2.75rem);
+  border: 1px solid var(--l-line);
+  border-radius: 1.75rem;
+  background: var(--l-surface);
+  transition: border-color 0.22s, box-shadow 0.22s, transform 0.22s;
+}
+
+.landing-mode:hover {
+  transform: translateY(-3px);
+}
+
+.landing-mode-icon svg {
+  width: 3rem;
+  height: 3rem;
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.landing-mode h3 {
+  margin: 1.4rem 0 0.5rem;
+  font-size: clamp(1.5rem, 2.4vw, 2.1rem);
+  font-weight: 900;
+  letter-spacing: -0.04em;
+}
+
+.landing-mode-sub {
+  margin: 0 0 1.6rem;
+  font-size: clamp(0.95rem, 1.3vw, 1.08rem);
+  font-weight: 700;
+}
+
+.landing-mode ul {
+  margin: 0 0 1.9rem;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.landing-mode li {
+  padding-left: 1.5rem;
   position: relative;
+  color: var(--l-muted);
+  font-size: 0.94rem;
+  line-height: 1.5;
 }
 
-.landing-route-line i {
+.landing-mode li::before {
+  content: "";
   position: absolute;
-  top: 50%;
+  left: 0;
+  top: 0.55em;
   width: 0.42rem;
   height: 0.42rem;
   border-radius: 50%;
-  background: currentColor;
-  transform: translate(-50%, -50%);
 }
 
-.landing-route-line i:nth-child(1) { left: 18%; }
-.landing-route-line i:nth-child(2) { left: 43%; }
-.landing-route-line i:nth-child(3) { left: 69%; }
-.landing-route-line i:nth-child(4) { left: 88%; }
-
-.landing-route-line::before,
-.landing-route-line::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  width: 0.8rem;
-  height: 0.8rem;
-  border: 2px solid currentColor;
-  border-radius: 50%;
-  background: var(--landing-coral);
-  transform: translateY(-50%);
-}
-
-.landing-route-line::before { left: 0; }
-.landing-route-line::after { right: 0; }
-
-.landing-manifesto blockquote {
-  max-width: 19ch;
-  margin: 0;
-  font-size: clamp(2.6rem, 5.8vw, 6rem);
+.landing-mode-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
   font-weight: 850;
-  line-height: 0.98;
-  letter-spacing: -0.06em;
 }
 
+.landing-mode-gold {
+  border-color: rgb(217 164 65 / 0.35);
+}
+
+.landing-mode-gold:hover {
+  border-color: var(--l-gold);
+  box-shadow: 0 16px 46px rgb(217 164 65 / 0.16);
+}
+
+.landing-mode-gold .landing-mode-icon svg { stroke: var(--l-gold); }
+.landing-mode-gold .landing-mode-sub,
+.landing-mode-gold .landing-mode-cta { color: var(--l-gold-lit); }
+.landing-mode-gold li::before { background: var(--l-gold); }
+
+.landing-mode-violet {
+  border-color: rgb(139 92 246 / 0.4);
+}
+
+.landing-mode-violet:hover {
+  border-color: var(--l-violet-lit);
+  box-shadow: 0 16px 46px rgb(139 92 246 / 0.2);
+}
+
+.landing-mode-violet .landing-mode-icon svg { stroke: var(--l-violet-lit); }
+.landing-mode-violet .landing-mode-sub,
+.landing-mode-violet .landing-mode-cta { color: var(--l-violet-lit); }
+.landing-mode-violet li::before { background: var(--l-violet); }
+
+/* ── 5 为什么值得信任 ─────────────────────────────────── */
+.landing-trust-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1px;
+  border: 1px solid var(--l-line);
+  border-radius: 1.5rem;
+  background: var(--l-line);
+  overflow: hidden;
+}
+
+.landing-trust-card {
+  padding: clamp(1.4rem, 2.2vw, 2rem);
+  background: var(--l-bg);
+}
+
+.landing-trust-tag {
+  color: var(--l-gold);
+  font-size: 0.68rem;
+  font-weight: 850;
+  letter-spacing: 0.12em;
+}
+
+.landing-trust-card h3 {
+  margin: 0.9rem 0 0.7rem;
+  font-size: clamp(1rem, 1.4vw, 1.18rem);
+  font-weight: 850;
+  letter-spacing: -0.02em;
+}
+
+.landing-trust-card p {
+  margin: 0;
+  color: var(--l-muted);
+  font-size: 0.88rem;
+  line-height: 1.6;
+}
+
+.landing-trust-punch {
+  margin: clamp(2.5rem, 4vw, 3.5rem) 0 0;
+  font-size: clamp(1.2rem, 2.2vw, 1.95rem);
+  font-weight: 850;
+  letter-spacing: -0.04em;
+}
+
+.landing-sample {
+  margin: clamp(2rem, 3.5vw, 3rem) 0 0;
+  max-width: 34rem;
+  padding: clamp(1.4rem, 2.4vw, 2rem);
+  border: 1px solid rgb(217 164 65 / 0.3);
+  border-radius: 1.5rem;
+  background: var(--l-surface);
+}
+
+.landing-sample figcaption {
+  margin-bottom: 1.25rem;
+  color: var(--l-gold-lit);
+  font-size: 0.72rem;
+  font-weight: 850;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.landing-sample dl {
+  margin: 0;
+  display: grid;
+  gap: 0.85rem;
+}
+
+.landing-sample dl > div {
+  display: grid;
+  grid-template-columns: 6.5rem 1fr;
+  gap: 1rem;
+  align-items: baseline;
+}
+
+.landing-sample dt {
+  color: var(--l-muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.landing-sample dd {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.landing-sample-none {
+  color: var(--l-gold-lit);
+  font-weight: 850;
+}
+
+/* ── 6 CTA ────────────────────────────────────────────── */
 .landing-final-cta {
-  min-height: 70vh;
   width: min(100% - 2rem, 94rem);
   margin-inline: auto;
-  padding: clamp(6rem, 12vw, 12rem) 0;
-  display: flex;
-  align-items: end;
-  justify-content: space-between;
-  gap: 3rem;
+  padding: clamp(5rem, 10vw, 10rem) 0 clamp(3rem, 6vw, 5rem);
   text-align: center;
 }
 
-.landing-final-cta > div {
-  text-align: left;
-}
-
-.landing-final-cta p {
-  margin-bottom: 1.5rem;
+.landing-final-cta > p:first-child {
+  margin: 0 0 1.5rem;
+  color: var(--l-gold-lit);
   font-size: 0.75rem;
   font-weight: 850;
-  letter-spacing: 0.13em;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
 }
 
 .landing-final-cta h2 {
-  margin: 0 0 2rem;
-  font-size: clamp(3.2rem, 8vw, 8rem);
-  line-height: 0.9;
-  letter-spacing: -0.08em;
+  margin: 0;
+  font-size: clamp(2.4rem, 5.6vw, 6rem);
+  font-weight: 900;
+  line-height: 1.05;
+  letter-spacing: -0.055em;
 }
 
-.landing-try-light {
-  flex: 0 0 auto;
-  background: var(--landing-coral);
-  color: var(--landing-ink);
+.landing-final-lede {
+  margin: 1.6rem auto 0;
+  max-width: 34rem;
+  color: var(--l-muted);
+  font-size: clamp(0.98rem, 1.4vw, 1.15rem);
+  line-height: 1.7;
+}
+
+.landing-final-foot {
+  margin: clamp(2.5rem, 4vw, 3.5rem) 0 0;
+  color: var(--l-gold-lit);
+  font-size: clamp(1rem, 1.6vw, 1.3rem);
+  font-weight: 850;
+  letter-spacing: -0.02em;
 }
 
 .landing-footer {
@@ -642,25 +973,31 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  border-top: 1px solid var(--landing-line);
+  border-top: 1px solid var(--l-line);
+  color: var(--l-muted);
   font-size: 0.75rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0.06em;
 }
 
 /* Temporary local auth entry */
+/*
+ * ★ 只换色值，不动版式。落地页改成黑金紫之后，从「开始定制」点进来还是
+ *   墨绿 + 珊瑚色，是很明显的品牌断层。登录页整体重做是 P2，
+ *   但这三个变量是自包含的，先把断层堵上，成本几乎为零。
+ *   报错色仍留珊瑚红 —— 那是语义色，不该被主题吞掉。
+ */
 .auth-placeholder-page {
-  --landing-ink: #102d2a;
-  --landing-coral: #ff5e45;
-  --landing-cream: #f3f0e7;
+  --landing-ink: #0b0a0f;
+  --landing-coral: #d9a441;
+  --landing-cream: #f4f1ea;
   position: relative;
   min-height: 100vh;
   padding: 1.5rem;
   display: grid;
   place-items: center;
-  background: #102d2a;
-  color: #f3f0e7;
+  background: var(--landing-ink);
+  color: var(--landing-cream);
 }
 
 .auth-placeholder-page .landing-try {
@@ -684,7 +1021,7 @@ body {
 .auth-placeholder-card {
   width: min(100%, 38rem);
   padding: clamp(2rem, 6vw, 4.5rem);
-  border: 1px solid rgb(243 240 231 / 0.3);
+  border: 1px solid rgb(244 241 234 / 0.3);
   border-radius: 2rem;
   background: rgb(255 255 255 / 0.035);
 }
@@ -695,8 +1032,8 @@ body {
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: #ff5e45;
-  color: #102d2a;
+  background: var(--landing-coral);
+  color: var(--landing-ink);
   font-size: 1rem;
   font-weight: 900;
 }
@@ -714,7 +1051,7 @@ body {
 
 .auth-placeholder-card > p {
   max-width: 31rem;
-  color: rgb(243 240 231 / 0.72);
+  color: rgb(244 241 234 / 0.72);
   line-height: 1.65;
 }
 
@@ -734,8 +1071,8 @@ body {
   justify-content: center;
   border: 0;
   border-radius: 999px;
-  background: #ff5e45;
-  color: #102d2a;
+  background: var(--landing-coral);
+  color: var(--landing-ink);
   font: inherit;
   font-weight: 850;
   cursor: pointer;
@@ -760,74 +1097,79 @@ body {
 .landing-page a:focus-visible,
 .auth-placeholder-page a:focus-visible,
 .auth-placeholder-page button:focus-visible {
-  outline: 3px solid #6eb2a9;
+  outline: 3px solid #f0c368;
   outline-offset: 4px;
 }
 
+@media (max-width: 1100px) {
+  .landing-steps,
+  .landing-trust-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
 @media (max-width: 900px) {
+  .landing-brand-tag {
+    display: none;
+  }
   .landing-hero {
-    min-height: auto;
     grid-template-columns: 1fr;
   }
-  /* 单列布局后文案列变成整页宽，字号可以放回去 */
+  /* 单列后文案占满整宽，字号可以放回去 */
   .landing-hero h1 {
-    max-width: 8.6em;
-    font-size: clamp(3.2rem, 8vw, 5.6rem);
+    font-size: clamp(2.6rem, 7.4vw, 5rem);
   }
+  /* ★ 单列时视觉排在文案**后面**：放前面会把两个按钮都顶出首屏
+     （实测 375×812 下按钮底部到了 879 和 949）。标题→副标题→按钮→视觉，
+     手机上先看到能点的东西比先看到插画重要。 */
   .landing-visual {
-    width: min(100%, 40rem);
-    height: min(110vw, 42rem);
-    margin: 2rem auto 0;
+    margin-top: 1rem;
   }
-  .landing-section-heading,
-  .landing-manifesto {
+  .hv {
+    max-width: 20rem;
+  }
+  .landing-versus-grid,
+  .landing-mode-grid {
     grid-template-columns: 1fr;
   }
-  .landing-route-line {
-    grid-column: 1;
-  }
-  .landing-final-cta {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .landing-feature-grid {
+}
+
+@media (max-width: 700px) {
+  .landing-steps,
+  .landing-trust-grid {
     grid-template-columns: 1fr;
-  }
-  .landing-feature-card {
-    min-height: 19rem;
-  }
-  .landing-feature-card + .landing-feature-card {
-    border-left: 0;
-    border-top: 1px solid var(--landing-line);
   }
 }
 
 @media (max-width: 600px) {
-  .landing-nav-links a:not(.landing-signin) {
+  .landing-nav-links {
     display: none;
   }
   .landing-hero,
   .landing-nav,
   .landing-section,
+  .landing-final-cta,
   .landing-footer {
     width: min(100% - 1.25rem, 94rem);
   }
-  .landing-hero {
-    padding-top: 3.5rem;
-  }
-  /* 20vw/6rem 是给「少做攻略」那种 4 字短句配的；现在标题最长的一行有 9 个字，
-     照原样会一行只放得下 3~4 个字，标题被切成五六行。 */
+  /* 最长那行 10 个字：9.4vw 下 10.6em ≈ 355px，375 宽的手机刚好整行放得下 */
   .landing-hero h1 {
-    font-size: clamp(2.2rem, 9.8vw, 4.4rem);
+    font-size: clamp(1.9rem, 9.4vw, 4rem);
+  }
+  .landing-actions {
+    flex-direction: column;
+    align-items: stretch;
   }
   .landing-try {
     width: 100%;
+    justify-content: space-between;
   }
-  .landing-visual::before {
-    display: none;
+  .landing-checkpoint-options {
+    grid-template-columns: 1fr;
   }
-  .landing-visual img {
-    border-radius: 1.25rem;
+  .landing-sample dl > div {
+    grid-template-columns: 1fr;
+    gap: 0.25rem;
   }
   .landing-footer {
     padding-block: 1.5rem;
@@ -842,6 +1184,8 @@ body {
   .landing-page *::after {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
   }
 }
 
@@ -883,19 +1227,19 @@ body {
 .auth-form input {
   width: 100%;
   padding: 0.85rem 1rem;
-  border: 1px solid rgb(243 240 231 / 0.25);
+  border: 1px solid rgb(244 241 234 / 0.25);
   border-radius: 0.75rem;
-  background: rgb(243 240 231 / 0.06);
+  background: rgb(244 241 234 / 0.06);
   color: var(--landing-cream);
   font-size: 1rem;
 }
 
-.auth-form input::placeholder { color: rgb(243 240 231 / 0.4); }
+.auth-form input::placeholder { color: rgb(244 241 234 / 0.4); }
 
 .auth-form input:focus-visible {
   outline: 2px solid var(--landing-coral);
   outline-offset: 2px;
-  background: rgb(243 240 231 / 0.1);
+  background: rgb(244 241 234 / 0.1);
 }
 
 .auth-form input:disabled { opacity: 0.55; }
@@ -924,8 +1268,8 @@ body {
 }
 
 .auth-notice {
-  border: 1px solid rgb(243 240 231 / 0.3);
-  background: rgb(243 240 231 / 0.08);
+  border: 1px solid rgb(244 241 234 / 0.3);
+  background: rgb(244 241 234 / 0.08);
 }
 
 .auth-note {
