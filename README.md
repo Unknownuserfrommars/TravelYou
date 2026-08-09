@@ -173,7 +173,7 @@ node --import ./tests/register.mjs scripts/run-pipeline.mjs quick
 
 ---
 
-## 旅行画像（Traveler DNA）
+## 旅行基因（Traveler DNA）
 
 `/profile` 是一个访谈页：聊几句，攒出一份画像，之后每次规划自动带上。
 画像存在 `traveler_profiles`，每次变更另写一条 `traveler_profile_events`。访谈不扣 Credits。
@@ -564,7 +564,7 @@ src/
     credits/       账本：发放/兑换/冻结/结算/释放/退款，全部幂等
     auth/          临时免登录开关 + 邮箱 OTP / 会话（保留待恢复）
     types/trip.ts  ★ TripPlan 完整 Zod schema（规格书 §4，全系统的中心契约）
-    profile/       旅行画像：dna.ts（兴趣/领域/执念/已体验清单）、store.ts（出处校验）、
+    profile/       旅行基因：dna.ts（兴趣/领域/执念/已体验清单）、store.ts（出处校验）、
                    interview.ts（访谈 Agent，问执念而不是勾标签）
     experience/    ★ 核心数据对象。types.ts（Experience / window / trust）、
                    value.ts（Experience Value，与用户无关可缓存）、
@@ -634,7 +634,7 @@ tests/             174 个测试（含账本并发与幂等、算法用例、123
   普通账户不受影响
 - **同行人与预算**（11 个）：独自必须 1 人 / 情侣必须 2 人、细分人数之和须等于总数、
   亲子必须有儿童、预算 -1 表示未设定、城市中文/拼音/缩写搜索
-- **旅行画像**（13 个）：出处核不上就丢弃且不写库、完全没出处时画像一字不改、
+- **旅行基因**（13 个）：出处核不上就丢弃且不写库、完全没出处时画像一字不改、
   硬约束按并集合并（第二轮只说大巴不代表可以坐飞机了）、出处列表有上限
 - **体验排序**（18 个）：★Value × Fit 必须相乘（只按 Value 排会推出「没人去是因为不值得去」）、
   ★信号缺失要重新归一化而不是判 0（否则跨领域排序永远偏向数据多的领域）、

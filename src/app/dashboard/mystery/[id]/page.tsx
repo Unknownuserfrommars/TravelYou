@@ -494,7 +494,7 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
                             ))}
                           </div>
                           <p className="muted mt-2 text-xs">
-                            你选的原因会写回旅行画像 —— 后面的盒子会因此不一样
+                            你选的原因会写回旅行基因 —— 后面的盒子会因此不一样
                           </p>
                         </div>
                       )}

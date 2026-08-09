@@ -213,7 +213,7 @@ create table if not exists itineraries (
 );
 create index if not exists itineraries_user_idx on itineraries (user_id, created_at desc);
 
--- ── Traveler DNA（旅行画像）────────────────────────────────────────────
+-- ── Traveler DNA（旅行基因）────────────────────────────────────────────
 
 create table if not exists traveler_profiles (
   user_id     text primary key references users(id) on delete cascade,

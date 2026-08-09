@@ -212,7 +212,7 @@ export default function DiscoverPage() {
       {searched && !busy && items.length === 0 && (
         <p className="muted mt-6 text-sm">
           这条线上暂时没有能推荐的体验。换几个城市试试，
-          或者先去<Link href="/dashboard/profile" className="underline">旅行画像</Link>聊两句，
+          或者先去<Link href="/dashboard/profile" className="underline">旅行基因</Link>聊两句，
           我们会更懂你想要什么。
         </p>
       )}

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { InfoHint } from "@/components/InfoHint";
 
 /**
- * 旅行访谈：聊几句，攒出一份「旅行画像」。
+ * 旅行访谈：聊几句，攒出一份「旅行基因」。
  *
  * 界面上刻意做了两件事：
  * 1. **把采纳/丢弃摊开给用户看。** 每轮都显示这次记住了什么、
@@ -146,7 +146,7 @@ export default function ProfilePage() {
   }
 
   async function reset() {
-    if (!confirm("确定清空旅行画像？之后生成的行程不会再参考这些偏好。")) return;
+    if (!confirm("确定清空旅行基因？之后生成的行程不会再参考这些偏好。")) return;
     await fetch("/api/profile", { method: "DELETE" });
     setDna(null);
     setMessages([{ role: "assistant", content: OPENING }]);
@@ -253,7 +253,7 @@ export default function ProfilePage() {
         <aside className="space-y-4 text-sm">
           <div className="rounded border p-4" style={{ borderColor: "var(--border)" }}>
             <div className="mb-2 flex items-center justify-between">
-              <h2 className="font-medium">我的旅行画像</h2>
+              <h2 className="font-medium">我的旅行基因</h2>
               {hasProfile && (
                 <button className="btn btn-ghost text-xs" onClick={() => void reset()}>清空</button>
               )}

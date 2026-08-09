@@ -23,7 +23,7 @@ const COPY: Record<Mode, {
 }> = {
   signin: {
     kicker: "WELCOME BACK",
-    title: "继续你的\n旅行画像。",
+    title: "继续你的\n旅行基因。",
     lede: "登录后，你聊出来的偏好、开过的盲盒和攒下的行程都会跟着你走。",
     submit: "登录",
     switchText: "还没有账户？",

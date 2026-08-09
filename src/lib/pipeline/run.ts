@@ -246,7 +246,7 @@ async function buildPlan(
   const provider = getPlaceProvider();
   const warnings: PlanWarning[] = [];
 
-  // ── 旅行画像（Traveler DNA）──
+  // ── 旅行基因（Traveler DNA）──
   // ★ 只取 P1 硬需求。兴趣权重、节奏这类偏好由前端预填进表单，
   //   用户能看见也能改；在这里偷偷叠加会让「表单显示什么就生成什么」不再成立。
   const dna = loadDNA(userId);

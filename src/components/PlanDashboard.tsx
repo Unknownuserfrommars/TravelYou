@@ -186,7 +186,7 @@ export default function PlanPage() {
       setPlaceData(d.placeData ?? "seed");
     }).catch(() => { /* 档位加载失败不阻塞表单 */ });
 
-    // ── 用旅行画像预填 ──
+    // ── 用旅行基因预填 ──
     // ★ 只填、不锁：填完之后这些字段和用户自己选的完全一样，可以随便改。
     //   画像影响的是默认值，不是最终请求——所以下面还会把预填这件事明确写出来。
     fetch("/api/profile").then((r) => r.json()).then((d) => {
@@ -515,7 +515,7 @@ export default function PlanPage() {
       {profileEmpty && (
         <div className="panel p-3 text-sm" role="status">
           第一次来？可以先去
-          <Link href="/dashboard/profile" className="mx-1 underline">旅行画像</Link>
+          <Link href="/dashboard/profile" className="mx-1 underline">旅行基因</Link>
           和 AI 聊一聊，让它更了解你，之后的路线推荐会更贴合你的喜好。
         </div>
       )}
@@ -526,7 +526,7 @@ export default function PlanPage() {
           {prefilled.length > 0 && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span>
-                已根据你的<Link href="/dashboard/profile" className="underline">旅行画像</Link>
+                已根据你的<Link href="/dashboard/profile" className="underline">旅行基因</Link>
                 预填：{prefilled.join("、")}。可以直接改。
               </span>
               <button type="button" className="btn btn-ghost text-xs"
@@ -538,7 +538,7 @@ export default function PlanPage() {
             <p>
               <strong>硬性要求生效中</strong>：不安排
               {avoidModes.map((m) => MODE_LABELS[m] ?? m).join("、")}。
-              要取消请到<Link href="/dashboard/profile" className="underline">旅行画像</Link>修改。
+              要取消请到<Link href="/dashboard/profile" className="underline">旅行基因</Link>修改。
             </p>
           )}
         </div>

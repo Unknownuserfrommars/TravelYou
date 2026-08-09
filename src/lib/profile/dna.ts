@@ -3,7 +3,7 @@ import { zBudgetMode, zGroupType, zIntercityMode, zPace } from "@/lib/types/trip
 import { zExperienceDomain } from "@/lib/experience/types";
 
 /**
- * Traveler DNA —— 用户的旅行画像。
+ * Traveler DNA —— 用户的旅行基因。
  *
  * 设计要点：
  * 1. **每条都要有出处。** 画像里的每个字段都必须能指回用户真的说过的一句话。

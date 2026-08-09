@@ -37,7 +37,7 @@ export function Nav() {
     // 盲盒是主打的 Demo 模式，放在第二位
     { href: "/dashboard/mystery", label: "🎁 盲盒" },
     { href: "/dashboard/discover", label: "发现体验" },
-    { href: "/dashboard/profile", label: "旅行画像" },
+    { href: "/dashboard/profile", label: "旅行基因" },
     { href: "/dashboard/trips", label: "我的行程" },
     { href: "/dashboard/credits", label: "Credits" },
     { href: "/dashboard/redeem", label: "兑换" },
