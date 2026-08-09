@@ -43,6 +43,13 @@ export const ERRORS = {
 
   "E-VALIDATE-001": { status: 502, message: "方案未通过质量校验，Credits 已退回", refund: true },
   "E-PROVIDER-001": { status: 503, message: "地图或数据服务暂时不可用，请稍后重试", refund: true },
+  /*
+   * ★ 和 001 分开，因为「请稍后重试」对这一类是**假话** ——
+   *   服务端少了 API Key 这种问题，用户重试一百次也不会好，
+   *   只会让他浪费时间、并以为是自己网络的问题。
+   *   能自愈的才配说「稍后重试」。
+   */
+  "E-PROVIDER-002": { status: 503, message: "服务端外部服务未配置完成，重试无法解决；Credits 已退回，请联系管理员", refund: true },
   "E-RATE-001": { status: 429, message: "操作过于频繁，请稍后再试", refund: false },
   "E-NOTFOUND": { status: 404, message: "内容不存在", refund: false },
   "E-INTERNAL-001": { status: 500, message: "系统异常，如已扣费将自动退回", refund: true },
@@ -66,6 +73,32 @@ export class AppError extends Error {
   get userMessage() {
     return ERRORS[this.code].message;
   }
+}
+
+/**
+ * 把要落库/落日志的错误细节里的密钥抹掉。
+ *
+ * ★★ 高德把 key 放在 **query string** 里（amapGet 里 `url.searchParams.set("key", key)`），
+ *   所以任何带 URL 的报错都可能把 key 一起写进数据库。落库这件事本身
+ *   就是在给密钥开一条新的泄漏通道，必须在入口处堵死。
+ *
+ * ★ 不用「长度 ≥24 的串就当密钥」这种启发式 —— 那会把
+ *   CUQPS_HAS_EXCEEDED_THE_LIMIT（28 字符）这类最关键的诊断信息一起抹掉，
+ *   留下一行 `amap: ***`，等于没记。改成拿**真实的环境变量值**去比对：
+ *   精确、不误伤，而且抹不掉的东西本来就不是密钥。
+ */
+const SECRET_ENV_NAMES = [
+  "DEEPSEEK_API_KEY", "AMAP_WEB_SERVICE_KEY", "VARIFLIGHT_API_KEY", "SESSION_SECRET",
+] as const;
+
+export function redactDetail(raw: string | undefined | null, maxLength = 200): string | null {
+  if (!raw) return null;
+  let out = raw.replace(/([?&](?:key|api_?key|token|sig|secret)=)[^&\s]+/gi, "$1***");
+  for (const name of SECRET_ENV_NAMES) {
+    const value = process.env[name]?.trim();
+    if (value && value.length >= 8) out = out.split(value).join(`«${name}»`);
+  }
+  return out.slice(0, maxLength);
 }
 
 export function isRefundable(code: string): boolean {

@@ -34,6 +34,14 @@ function open(): DatabaseSync {
 const ADDED_COLUMNS: { table: string; column: string; definition: string }[] = [
   // Supabase 只做认证，本地 users 用这一列跟它对上（见 auth/supabase.ts）
   { table: "users", column: "supabase_user_id", definition: "text" },
+  /*
+   * ★ 失败原因原来只进 console.error，落在服务器 stdout 里。
+   *   结果线上报「地图或数据服务暂时不可用」时，没有 SSH 就完全查不出
+   *   到底是缺 Key、被限流、还是上游真挂了 —— 一个码盖住了三种完全不同的病。
+   *   写进任务行，管理台就能直接看到。★ 写入前必须过 redactDetail：
+   *   高德把 key 放在 query string 里，不抹就等于把密钥抄进数据库。
+   */
+  { table: "generation_jobs", column: "error_detail", definition: "text" },
 ];
 
 function addMissingColumns(db: DatabaseSync): void {

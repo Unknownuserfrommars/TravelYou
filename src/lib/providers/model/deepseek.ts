@@ -56,7 +56,8 @@ let client: OpenAI | null = null;
 function getClient(): OpenAI {
   if (!client) {
     const apiKey = process.env.DEEPSEEK_API_KEY;
-    if (!apiKey) throw new AppError("E-PROVIDER-001", "DEEPSEEK_API_KEY missing");
+    // ★ 缺 Key 是永久性故障，不是「暂时不可用」——用 002，别让用户白重试。
+    if (!apiKey) throw new AppError("E-PROVIDER-002", "DEEPSEEK_API_KEY missing");
     client = new OpenAI({
       apiKey,
       baseURL: process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com",

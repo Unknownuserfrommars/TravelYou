@@ -147,7 +147,7 @@ function writeCache(key: string, payload: unknown): void {
  */
 async function amapGet(path: string, params: Record<string, string>) {
   const key = process.env.AMAP_WEB_SERVICE_KEY;
-  if (!key) throw new AppError("E-PROVIDER-001", "AMAP_WEB_SERVICE_KEY missing");
+  if (!key) throw new AppError("E-PROVIDER-002", "AMAP_WEB_SERVICE_KEY missing");
 
   const url = new URL(`${BASE}${path}`);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);

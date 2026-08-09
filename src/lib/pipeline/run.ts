@@ -1,5 +1,5 @@
 import { get, nowIso, run, tx, uuid } from "@/lib/db";
-import { AppError, WARNINGS } from "@/lib/errors";
+import { AppError, WARNINGS, redactDetail } from "@/lib/errors";
 import { releaseCredits, settleCredits } from "@/lib/credits/ledger";
 import {
   getPlaceProvider, isLivePlaceData,
@@ -218,18 +218,22 @@ export async function runGeneration(jobId: string): Promise<void> {
     });
   } catch (err) {
     const code = err instanceof AppError ? err.code : "E-INTERNAL-001";
-    console.error(`[m48] generation ${jobId} failed: ${code}`,
-      err instanceof Error ? err.message : err);
+    // ★ 落库的原因必须先抹密钥：高德把 key 放在 query string 里，
+    //   带 URL 的报错不处理就会把它抄进数据库。
+    const detail = redactDetail(
+      err instanceof AppError ? err.detail : err instanceof Error ? err.message : String(err),
+    );
+    console.error(`[m48] generation ${jobId} failed: ${code}`, detail ?? "");
 
     // 失败即释放冻结（规格书 §7.2）。释放是幂等的。
     // 任何失败原因都退回——错误码表里的 refund 标记只用于向用户展示文案。
     releaseCredits(job.user_id, jobId, job.quoted_credits);
     run(
       `update generation_jobs
-          set status='failed', error_code=?, finished_at=?,
+          set status='failed', error_code=?, error_detail=?, finished_at=?,
               input_tokens=?, output_tokens=?, reasoning_tokens=?, cached_input_tokens=?, provider_cost_usd=?
         where id = ?`,
-      code, nowIso(), usage.inputTokens, usage.outputTokens,
+      code, detail, nowIso(), usage.inputTokens, usage.outputTokens,
       usage.reasoningTokens, usage.cachedInputTokens, usage.costUsd, jobId,
     );
   }
