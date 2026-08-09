@@ -49,7 +49,9 @@ export default function LandingPage() {
         <section className="landing-hero">
           <div className="landing-hero-copy">
             <p className="landing-kicker"><span /> 看起来像盲盒，背后一点都不随机</p>
-            <h1>知道去哪，<br /><em>不知道会遇见什么。</em></h1>
+            {/* ★ 两行都必须整行不折 —— 断在「遇/见」中间会把一个词劈开，
+                比字号小难看得多。8 个字是 620px 文案列在这个字号下的上限。 */}
+            <h1>知道去哪，<br /><em>不知道遇见什么。</em></h1>
             <p className="landing-lede">
               先聊出你的旅行执念，再从真实可核验的数据里，
               找出你原本不知道、但真的会心动的体验——

@@ -337,11 +337,17 @@ body {
  *   落地页最不能掉出首屏的就是行动按钮。
  */
 .landing-hero h1 {
-  max-width: 11ch;
+  /* ★ 不能用 ch：ch 是数字「0」的宽度（约 0.55em），11ch 对中文只有 6~7 个字宽，
+     「不知道会遇见什么。」会被拆成两行。中文一个字就是 1em，按 em 算才对得上。 */
+  max-width: 8.6em;
   margin: 0;
-  font-size: clamp(3.4rem, 7.6vw, 7.5rem);
+  /* 5.4vw ≈ 文案列宽 ÷ 8.6em：正好让最长那行「不知道遇见什么。」整行放下 */
+  font-size: clamp(2.8rem, 5.4vw, 5.8rem);
   font-weight: 900;
-  line-height: 0.9;
+  /* ★ 中文字面几乎撑满 em 框，0.9 的行高会让上下两行的**墨迹真的重叠** ——
+     实测 96px 字号下行矩形高 109–122px，比 86.4px 的行高还大。
+     西文标题惯用的 0.85~0.9 在这里不能照搬，1.02 是不出现重叠的下限。 */
+  line-height: 1.02;
   letter-spacing: -0.075em;
 }
 
@@ -763,8 +769,10 @@ body {
     min-height: auto;
     grid-template-columns: 1fr;
   }
+  /* 单列布局后文案列变成整页宽，字号可以放回去 */
   .landing-hero h1 {
-    max-width: 8ch;
+    max-width: 8.6em;
+    font-size: clamp(3.2rem, 8vw, 5.6rem);
   }
   .landing-visual {
     width: min(100%, 40rem);
@@ -807,8 +815,10 @@ body {
   .landing-hero {
     padding-top: 3.5rem;
   }
+  /* 20vw/6rem 是给「少做攻略」那种 4 字短句配的；现在标题最长的一行有 9 个字，
+     照原样会一行只放得下 3~4 个字，标题被切成五六行。 */
   .landing-hero h1 {
-    font-size: clamp(3.6rem, 20vw, 6rem);
+    font-size: clamp(2.2rem, 9.8vw, 4.4rem);
   }
   .landing-try {
     width: 100%;
