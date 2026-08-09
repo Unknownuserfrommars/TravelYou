@@ -3,12 +3,21 @@ import { requireUser } from "@/lib/auth/session";
 import { AppError, errorResponse } from "@/lib/errors";
 import { createMysteryTrip } from "@/lib/mystery/store";
 import { completeExpiredMysteryTrips } from "@/lib/mystery/access";
+import { discardMysteryDrafts } from "@/lib/mystery/discard";
 import { listMysteryTrials } from "@/lib/mystery/trial-store";
 
-/** 列出我的盲盒行程。 */
+/**
+ * 列出我的盲盒行程。
+ *
+ * ★ 列出之前先清掉未确认的草稿：用户既然在看列表，就说明他已经离开了确认流程。
+ *   这一步兜住所有绕开「返回」按钮的路径 —— 浏览器后退、点导航、直接改地址栏。
+ *   放在这里而不是 pagehide + sendBeacon，是因为那条路径连按 F5 都会触发，
+ *   刷新一下草稿就没了。
+ */
 export async function GET() {
   try {
     const user = await requireUser();
+    discardMysteryDrafts(user.id);
     completeExpiredMysteryTrips(user.id);
     const rows = all<{
       id: string; itinerary_id: string; status: string; created_at: string;

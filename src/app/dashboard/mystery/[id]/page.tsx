@@ -26,13 +26,36 @@ const REJECT_REASONS = [
   ["just_curious", "没什么，就是想看另一个"],
 ] as const;
 
-function BackButton() {
-  function goBack() {
+/**
+ * 返回。
+ *
+ * ★ 走之前先请服务端丢弃这份草稿 —— 没确认过的盲盒，离开就该像没开过一样：
+ *   行程列表里不留记录，对应的普通行程也不再被它遮蔽。
+ *
+ * ★ 能不能删由**服务端**判断（已确认交通或已开过盒的会被挡下来）。
+ *   这里不做任何前置判断：客户端的 view 可能是几秒前的，
+ *   而且把「什么该保留」这条规则复制到前端，迟早会和后端走岔。
+ *
+ * ★ 请求失败也照常返回。列表接口会再清一次，用户不该因为一个清理动作卡在页面上。
+ */
+function BackButton({ tripId, discardsDraft = false }: { tripId: string; discardsDraft?: boolean }) {
+  const [leaving, setLeaving] = useState(false);
+
+  async function goBack() {
+    if (leaving) return;
+    setLeaving(true);
+    try {
+      await fetch(`/api/mystery/${tripId}/discard`, { method: "POST" });
+    } catch {
+      // 网络问题不该挡住返回；GET /api/mystery 会兜住这次没删掉的草稿。
+    }
     try {
       const previous = new URL(document.referrer);
       if (previous.origin === window.location.origin
         && previous.pathname === "/dashboard/mystery") {
-        window.history.back();
+        // ★ 必须整页跳转，不能 history.back()：后退会命中 bfcache 或路由缓存，
+        //   列表接口不重新请求，刚删掉的草稿还会显示在那儿。
+        window.location.assign("/dashboard/mystery");
         return;
       }
     } catch {
@@ -41,7 +64,13 @@ function BackButton() {
     window.location.assign("/dashboard/mystery");
   }
 
-  return <button type="button" className="btn btn-ghost mb-4" onClick={goBack}>返回</button>;
+  // ★ 不弹确认框 —— 那会毁掉「和没开过一样」的手感。但按钮要把后果说清楚：
+  //   刷新过几次才等来的这个抽取，点下去就没了，用户有权在点之前知道。
+  return (
+    <button type="button" className="btn btn-ghost mb-4" onClick={goBack} disabled={leaving}>
+      {leaving ? "返回中…" : discardsDraft ? "返回（放弃这次抽取）" : "返回"}
+    </button>
+  );
 }
 
 interface BoxItem {
@@ -174,7 +203,7 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
   if (error) {
     return (
       <main className="mx-auto w-full max-w-3xl px-4 py-8">
-        <BackButton />
+        <BackButton tripId={id} />
         <p className="text-sm" style={{ color: "var(--danger, #dc2626)" }}>{error}</p>
         <button className="btn btn-ghost mt-3" onClick={() => { setError(null); void load(); }}>重试</button>
       </main>
@@ -184,7 +213,7 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
   if (!view) {
     return (
       <main className="mx-auto w-full max-w-3xl px-4 py-8">
-        <BackButton />
+        <BackButton tripId={id} />
         <p className="muted">加载中…</p>
       </main>
     );
@@ -198,7 +227,7 @@ export default function MysteryPage({ params }: { params: Promise<{ id: string }
 
   return (
     <main className="mx-auto w-full max-w-3xl px-4 py-8">
-      <BackButton />
+      <BackButton tripId={id} discardsDraft={!view.transport.confirmed} />
       <div className="mb-6">
         <h1 className="text-xl font-semibold tracking-tight">盲盒旅行</h1>
         <p className="muted mt-1 text-sm">

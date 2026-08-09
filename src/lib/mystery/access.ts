@@ -57,23 +57,12 @@ export function lockedMysteryTripId(userId: string): string | null {
   )?.id ?? null;
 }
 
-/** 重置只废弃尚未确认、也从未开盒的草稿。 */
-export function abandonUnconfirmedMysteryTrips(userId: string, at = nowIso()): number {
-  return Number(run(
-    `update mystery_trips
-        set status = 'abandoned', updated_at = ?
-      where user_id = ? and status = 'active'
-        and not exists (
-          select 1 from mystery_transport_state s
-           where s.trip_id = mystery_trips.id and s.confirmed_at is not null
-        )
-        and not exists (
-          select 1 from mystery_boxes b
-           where b.trip_id = mystery_trips.id and b.opened_at is not null
-        )`,
-    at, userId,
-  ).changes);
-}
+/*
+ * 这里原本有个 abandonUnconfirmedMysteryTrips：把未确认的草稿标记成 'abandoned'。
+ * ★ 已移除 —— 标记之后行还在，用户的行程列表里会长出一排他根本不认识的
+ *   「已放弃」记录。现在统一由 mystery/discard.ts 直接删除，
+ *   谓词（已确认交通 或 已开盒）和下面的 lockedMysteryTripId 是同一条。
+ */
 
 /** 普通行程接口的遮蔽守卫。 */
 export function activeMysteryTripId(userId: string, itineraryId: string): string | null {

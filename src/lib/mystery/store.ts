@@ -19,10 +19,10 @@ import {
 import { REJECT_REASON_LABEL } from "./types";
 import {
   projectMysteryTransport,
-  abandonUnconfirmedMysteryTrips,
   lockedMysteryTripId,
   type MysteryTransportView,
 } from "./access";
+import { discardMysteryDrafts } from "./discard";
 import {
   MAX_TRANSPORT_REFRESHES,
   buildTransportPool,
@@ -145,7 +145,9 @@ export async function createMysteryTrip(userId: string, itineraryId: string): Pr
 
   tx(() => {
     if (lockedMysteryTripId(userId)) throw new AppError("E-MYSTERY-001");
-    abandonUnconfirmedMysteryTrips(userId, ts);
+    // ★ 删而不是标记为「已放弃」：标记之后行还在，列表里会长出一排用户
+    //   根本不认识的「已放弃」。没确认也没开过的草稿里没有任何他做过的选择。
+    discardMysteryDrafts(userId);
 
     run(
       `insert into mystery_trips (id, user_id, itinerary_id, status, created_at, updated_at)

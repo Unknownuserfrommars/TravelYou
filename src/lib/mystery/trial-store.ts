@@ -2,7 +2,8 @@ import { all, get, nowIso, run, tx, uuid } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { findAdministrativeLevelOne } from "@/lib/cities";
 import { daysBetween } from "@/lib/types/trip";
-import { abandonUnconfirmedMysteryTrips, lockedMysteryTripId } from "./access";
+import { lockedMysteryTripId } from "./access";
+import { discardMysteryDrafts } from "./discard";
 import { MAX_TRANSPORT_REFRESHES, parseTransportDraw } from "./transport";
 import {
   buildMysteryTrialPool,
@@ -155,13 +156,9 @@ export async function createMysteryTrial(userId: string, input: {
       || get("select 1 ok from mystery_transport_trials where user_id = ? and status = 'active'", userId)) {
       throw new AppError("E-MYSTERY-001");
     }
-    abandonUnconfirmedMysteryTrips(userId, ts);
-    // “重新测试”只废弃尚未确认的草稿，历史和已确认行程都保留。
-    run(
-      `update mystery_transport_trials set status = 'abandoned', updated_at = ?
-        where user_id = ? and status = 'draft'`,
-      ts, userId,
-    );
+    // 「重新测试」只清掉尚未确认的草稿，已确认的行程原样保留。
+    // ★ 删而不是标记 'abandoned' —— 用户要的是没痕迹，不是有痕迹但写着放弃。
+    discardMysteryDrafts(userId);
     run(
       `insert into mystery_transport_trials
          (id, user_id, origin_city, return_city, depart_date, return_date,
